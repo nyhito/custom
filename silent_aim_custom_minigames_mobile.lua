@@ -1,9 +1,9 @@
--- Custom Minigames / M16 - v3 baseada nos relatorios CM-M4-DIAG.
+-- Custom Minigames / M16 - v4 baseada nos relatorios CM-M4-DIAG.
 -- Execute no cliente. Comeca DESLIGADO; GUI por toque e botao [-] para minimizar.
 -- Redireciona somente os raios da camera solicitados por PlayerGui.Client.
 -- Recalcula o alvo no tiro; hitbox local opcional, restaurada ao desligar/fechar.
 -- Reducao de recuo experimental: filtra pequenas rotacoes do Client apos disparar.
--- Nao modifica os argumentos dos remotes nem cria relatos de acerto.
+-- Filtra tiros/impactos sem toque de disparo; nunca cria relatos de acerto.
 -- Validacao local com mocks; funcionamento no jogo ainda depende de teste.
 
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -15,7 +15,7 @@ local UIS = game:GetService("UserInputService")
 local player = assert(Players.LocalPlayer, "Execute depois de entrar no jogo.")
 local playerGui = player:WaitForChild("PlayerGui")
 local environment = type(getgenv) == "function" and getgenv() or _G
-local KEY = "__CM_M16_SILENT_AIM_V3"
+local KEY = "__CM_M16_SILENT_AIM_V4"
 local controller = rawget(environment, KEY)
 if type(controller) ~= "table" then
     controller = {}
@@ -26,6 +26,8 @@ local previousVersion = rawget(environment, "__CM_M16_SILENT_AIM_V1")
 if previousVersion and previousVersion.current and previousVersion.current.stop then pcall(previousVersion.current.stop) end
 local secondVersion = rawget(environment, "__CM_M16_SILENT_AIM_V2")
 if secondVersion and secondVersion.current and secondVersion.current.stop then pcall(secondVersion.current.stop) end
+local thirdVersion = rawget(environment, "__CM_M16_SILENT_AIM_V3")
+if thirdVersion and thirdVersion.current and thirdVersion.current.stop then pcall(thirdVersion.current.stop) end
 local diagnostic = rawget(environment, "__CM_M4_DIAGNOSTIC_V1")
 if diagnostic and diagnostic.current and diagnostic.current.stop then pcall(diagnostic.current.stop) end
 local previousAimGui = playerGui:FindFirstChild("AimbotToggleGui")
@@ -37,13 +39,17 @@ local state = {
     supportedGame=(game.GameId == 1617185934), eligible=false,
     hookReady=false, hookError=nil, targetPlayer=nil, targetPart=nil,
     hitboxEnabled=false, hitboxSize=6, showHitbox=true, hitboxes={}, hitboxCount=0,
-    recoilEnabled=false, recoilReady=false, recoilChanges=0, lastFire=-100,
+    recoilEnabled=true, recoilReady=false, recoilChanges=0, lastFire=-100, lastKickAt=-100,
     shots=0, resolutions=0, misses=0, lastReason="Aguardando ativacao.",
     analogGuard=true, inputBindings={}, inputBindingCount=0, blockedInputs=0,
     touchOrigins={}, lastTouch=nil, inputStatus="Aguardando leitura dos controles.",
     inputThreads=setmetatable({}, {__mode="k"}), resolvingThreads=setmetatable({}, {__mode="k"}),
     lastRayAt=-100, raysSinceFire=0, cachedShots=0, nativeDirections=0,
     burst={active=false,lines={},cameraGroups={},ids={}},
+    usingTouch=UIS.TouchEnabled, inputSequence=0, recentRelease=nil, blockedBullets={},
+    blockedBulletOrder={},
+    blockedShots=0, blockedHits=0, correctedTouchRays=0, screenOffset=Vector2.new(0,0),
+    showFov=true, tab="Mira", stopScheduled=false,
 }
 controller.current = state
 controller.listener = state
@@ -64,97 +70,112 @@ local gui = create("ScreenGui", {
     ScreenInsets=Enum.ScreenInsets.DeviceSafeInsets,
     ZIndexBehavior=Enum.ZIndexBehavior.Sibling,
 }, playerGui)
-
 local ring = create("Frame", {
-    AnchorPoint=Vector2.new(0.5, 0.5), Position=UDim2.fromScale(0.5, 0.5),
-    Size=UDim2.fromOffset(320, 320), BackgroundTransparency=1, BorderSizePixel=0,
+    AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.fromScale(0.5,0.5),
+    Size=UDim2.fromOffset(360,360), BackgroundTransparency=1, BorderSizePixel=0,
     Visible=false, Active=false, ZIndex=1,
-}, gui)
-create("UICorner", { CornerRadius=UDim.new(1, 0) }, ring)
-local ringStroke = create("UIStroke", {
-    Color=Color3.fromRGB(97, 204, 242), Thickness=1, Transparency=0.2,
-}, ring)
-local dot = create("Frame", {
-    AnchorPoint=Vector2.new(0.5, 0.5), Size=UDim2.fromOffset(7, 7),
-    BackgroundColor3=Color3.fromRGB(255, 205, 92), BorderSizePixel=0,
-    Visible=false, Active=false, ZIndex=2,
-}, gui)
-create("UICorner", { CornerRadius=UDim.new(1, 0) }, dot)
-
-local panel = create("Frame", {
-    AnchorPoint=Vector2.new(1, 0), Position=UDim2.new(1, -10, 0, 10),
-    Size=UDim2.fromOffset(248, 292), BackgroundColor3=Color3.fromRGB(23, 26, 36),
-    BorderSizePixel=0, ZIndex=5,
-}, gui)
-create("UICorner", { CornerRadius=UDim.new(0, 10) }, panel)
-create("UIStroke", { Color=Color3.fromRGB(65, 77, 97), Thickness=1 }, panel)
-local function textLabel(text, y, height)
-    return create("TextLabel", {
-        Position=UDim2.fromOffset(12, y), Size=UDim2.new(1, -24, 0, height),
-        BackgroundTransparency=1, Text=text, TextSize=12, TextWrapped=true,
-        TextXAlignment=Enum.TextXAlignment.Left, Font=Enum.Font.Gotham,
-        TextColor3=Color3.fromRGB(215, 226, 238), ZIndex=6,
-    }, panel)
-end
-local title = textLabel("Custom Minigames | v3", 6, 27)
-title.Size = UDim2.new(1, -78, 0, 27)
-title.TextSize = 13
-title.Font = Enum.Font.GothamBold
-local function button(text, parent, position, size)
-    local result = create("TextButton", {
-        Position=position, Size=size, BackgroundColor3=Color3.fromRGB(48, 64, 84),
-        Text=text, TextSize=12, TextWrapped=true, Font=Enum.Font.GothamBold,
-        TextColor3=Color3.fromRGB(245, 248, 252), BorderSizePixel=0, ZIndex=6,
-    }, parent)
-    create("UICorner", { CornerRadius=UDim.new(0, 6) }, result)
+},gui)
+create("UICorner",{CornerRadius=UDim.new(1,0)},ring)
+local ringStroke=create("UIStroke",{Color=Color3.fromRGB(142,148,160),Thickness=1,Transparency=0.35},ring)
+local dot=create("Frame",{
+    AnchorPoint=Vector2.new(0.5,0.5),Size=UDim2.fromOffset(4,4),BackgroundColor3=Color3.fromRGB(225,228,234),
+    BorderSizePixel=0,Visible=false,Active=false,ZIndex=2,
+},gui)
+create("UICorner",{CornerRadius=UDim.new(1,0)},dot)
+local panel=create("Frame",{
+    Name="M16Panel",AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-12,0,12),
+    Size=UDim2.fromOffset(236,368),BackgroundColor3=Color3.fromRGB(14,15,18),BorderSizePixel=0,ZIndex=5,
+},gui)
+create("UICorner",{CornerRadius=UDim.new(0,12)},panel)
+create("UIStroke",{Color=Color3.fromRGB(39,41,48),Thickness=1},panel)
+local function button(text,parent,position,size)
+    local result=create("TextButton",{
+        Position=position,Size=size,BackgroundColor3=Color3.fromRGB(24,26,31),
+        Text=text,TextSize=11,TextWrapped=true,Font=Enum.Font.Gotham,
+        TextColor3=Color3.fromRGB(213,216,224),BorderSizePixel=0,ZIndex=6,
+    },parent)
+    create("UICorner",{CornerRadius=UDim.new(0,7)},result)
     return result
 end
-local minimizeButton = button("-", panel, UDim2.new(1, -66, 0, 6), UDim2.fromOffset(25, 27))
-local closeButton = button("X", panel, UDim2.new(1, -35, 0, 6), UDim2.fromOffset(25, 27))
-local toggleButton = button("SILENT AIM: DESLIGADO", panel, UDim2.fromOffset(10, 40), UDim2.new(1, -20, 0, 36))
-local extra = create("ScrollingFrame", {
-    Position=UDim2.fromOffset(0, 80), Size=UDim2.new(1, 0, 1, -88),
-    BackgroundTransparency=1, BorderSizePixel=0, ZIndex=6,
-    ScrollBarThickness=4, CanvasSize=UDim2.fromOffset(0, 486),
-}, panel)
-local status = create("TextLabel", {
-    Position=UDim2.fromOffset(12, 0), Size=UDim2.new(1, -24, 0, 38), BackgroundTransparency=1,
-    Text="Desligado. Equipe a M16.", TextSize=12, TextWrapped=true,
-    TextXAlignment=Enum.TextXAlignment.Left, Font=Enum.Font.Gotham,
-    TextColor3=Color3.fromRGB(210, 223, 238), ZIndex=6,
-}, extra)
-local radiusDown = button("-", extra, UDim2.fromOffset(10, 44), UDim2.fromOffset(34, 30))
-local radiusUp = button("+", extra, UDim2.new(1, -44, 0, 44), UDim2.fromOffset(34, 30))
-local radiusLabel = create("TextLabel", {
-    Position=UDim2.fromOffset(50, 44), Size=UDim2.new(1, -100, 0, 30), BackgroundTransparency=1,
-    Text="FOV: 160 px", TextSize=12, Font=Enum.Font.Gotham,
-    TextColor3=Color3.fromRGB(235, 239, 248), ZIndex=6,
-}, extra)
-local teamButton = button("Ignorar aliados: NAO", extra, UDim2.fromOffset(10, 82), UDim2.new(1, -20, 0, 28))
-local predictionButton = button("Antecipar movimento: NAO", extra, UDim2.fromOffset(10, 116), UDim2.new(1, -20, 0, 28))
-local partButton = button("Alvo: TORSO", extra, UDim2.fromOffset(10, 150), UDim2.new(1, -20, 0, 28))
-local recoilButton = button("Reduzir recuo: NAO", extra, UDim2.fromOffset(10, 184), UDim2.new(1, -20, 0, 28))
-local hitboxButton = button("Hitbox local: DESLIGADA", extra, UDim2.fromOffset(10, 218), UDim2.new(1, -20, 0, 28))
-local hitboxDown = button("-", extra, UDim2.fromOffset(10, 252), UDim2.fromOffset(34, 30))
-local hitboxUp = button("+", extra, UDim2.new(1, -44, 0, 252), UDim2.fromOffset(34, 30))
-local hitboxLabel = create("TextLabel", {
-    Position=UDim2.fromOffset(50, 252), Size=UDim2.new(1, -100, 0, 30), BackgroundTransparency=1,
-    Text="Torso: 6 studs", TextSize=12, Font=Enum.Font.Gotham,
-    TextColor3=Color3.fromRGB(235, 239, 248), ZIndex=6,
-}, extra)
-local showHitboxButton = button("Mostrar hitbox: SIM", extra, UDim2.fromOffset(10, 286), UDim2.new(1, -20, 0, 28))
-local counter = create("TextLabel", {
-    Position=UDim2.fromOffset(12, 320), Size=UDim2.new(1, -24, 0, 40), BackgroundTransparency=1,
-    Text="Raios alterados: 0", TextSize=11, TextWrapped=true, TextXAlignment=Enum.TextXAlignment.Left,
-    Font=Enum.Font.Gotham, TextColor3=Color3.fromRGB(158, 180, 200), ZIndex=6,
-}, extra)
-local inputButton = button("Bloquear analogico: SIM", extra, UDim2.fromOffset(10, 364), UDim2.new(1, -20, 0, 28))
-local burstButton = button("GRAVAR RAJADA / RECUO 6s", extra, UDim2.fromOffset(10, 400), UDim2.new(1, -20, 0, 28))
-local copyButton = button("COPIAR STATUS", extra, UDim2.fromOffset(10, 438), UDim2.new(1, -20, 0, 28))
+local title=create("TextLabel",{
+    Position=UDim2.fromOffset(14,9),Size=UDim2.fromOffset(96,25),BackgroundTransparency=1,
+    Text="M16",TextSize=16,Font=Enum.Font.GothamBold,TextColor3=Color3.fromRGB(236,238,242),
+    TextXAlignment=Enum.TextXAlignment.Left,ZIndex=6,
+},panel)
+create("TextLabel",{
+    Position=UDim2.fromOffset(55,12),Size=UDim2.fromOffset(26,20),BackgroundTransparency=1,
+    Text="v4",TextSize=10,Font=Enum.Font.Gotham,TextColor3=Color3.fromRGB(100,105,118),ZIndex=6,
+},panel)
+local minimizeButton=button("-",panel,UDim2.new(1,-65,0,10),UDim2.fromOffset(24,24))
+local closeButton=button("X",panel,UDim2.new(1,-36,0,10),UDim2.fromOffset(24,24))
+local toggleButton=button("SILENT AIM: DESLIGADO",panel,UDim2.fromOffset(12,44),UDim2.new(1,-24,0,36))
+local status=create("TextLabel",{
+    Position=UDim2.fromOffset(14,85),Size=UDim2.new(1,-28,0,25),BackgroundTransparency=1,
+    Text="Equipe a M16",TextSize=10,TextTruncate=Enum.TextTruncate.AtEnd,
+    TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.Gotham,
+    TextColor3=Color3.fromRGB(126,132,145),ZIndex=6,
+},panel)
+local combatTab=button("Mira",panel,UDim2.fromOffset(12,115),UDim2.new(0.5,-15,0,27))
+local settingsTab=button("Ajustes",panel,UDim2.new(0.5,3,0,115),UDim2.new(0.5,-15,0,27))
+local extra=create("ScrollingFrame",{
+    Position=UDim2.fromOffset(0,151),Size=UDim2.new(1,0,1,-161),BackgroundTransparency=1,
+    BorderSizePixel=0,ZIndex=6,ScrollBarThickness=2,ScrollBarImageColor3=Color3.fromRGB(63,67,77),
+    CanvasSize=UDim2.fromOffset(0,206),
+},panel)
+local combat=create("Frame",{Size=UDim2.new(1,0,0,206),BackgroundTransparency=1},extra)
+local settings=create("Frame",{Size=UDim2.new(1,0,0,300),BackgroundTransparency=1,Visible=false},extra)
+local radiusDown=button("-",combat,UDim2.fromOffset(12,0),UDim2.fromOffset(30,29))
+local radiusUp=button("+",combat,UDim2.new(1,-42,0,0),UDim2.fromOffset(30,29))
+local radiusLabel=create("TextLabel",{
+    Position=UDim2.fromOffset(47,0),Size=UDim2.new(1,-94,0,29),BackgroundTransparency=1,
+    Text="FOV 180",TextSize=11,Font=Enum.Font.Gotham,TextColor3=Color3.fromRGB(174,180,193),ZIndex=6,
+},combat)
+local partButton=button("Alvo: TORSO",combat,UDim2.fromOffset(12,36),UDim2.new(1,-24,0,29))
+local hitboxButton=button("Hitbox local: DESLIGADA",combat,UDim2.fromOffset(12,72),UDim2.new(1,-24,0,29))
+local hitboxDown=button("-",combat,UDim2.fromOffset(12,108),UDim2.fromOffset(30,29))
+local hitboxUp=button("+",combat,UDim2.new(1,-42,0,108),UDim2.fromOffset(30,29))
+local hitboxLabel=create("TextLabel",{
+    Position=UDim2.fromOffset(47,108),Size=UDim2.new(1,-94,0,29),BackgroundTransparency=1,
+    Text="Torso 6 studs",TextSize=11,Font=Enum.Font.Gotham,TextColor3=Color3.fromRGB(174,180,193),ZIndex=6,
+},combat)
+local fovButton=button("Mostrar FOV: SIM",combat,UDim2.fromOffset(12,144),UDim2.new(1,-24,0,29))
+create("TextLabel",{
+    Position=UDim2.fromOffset(14,179),Size=UDim2.new(1,-28,0,20),BackgroundTransparency=1,
+    Text="Visibilidade sempre ativa",TextSize=10,Font=Enum.Font.Gotham,
+    TextXAlignment=Enum.TextXAlignment.Left,TextColor3=Color3.fromRGB(98,105,118),ZIndex=6,
+},combat)
+local teamButton=button("Ignorar aliados: NAO",settings,UDim2.fromOffset(12,0),UDim2.new(1,-24,0,29))
+local predictionButton=button("Antecipar movimento: NAO",settings,UDim2.fromOffset(12,36),UDim2.new(1,-24,0,29))
+local recoilButton=button("Reduzir recuo: SIM",settings,UDim2.fromOffset(12,72),UDim2.new(1,-24,0,29))
+local showHitboxButton=button("Mostrar hitbox: SIM",settings,UDim2.fromOffset(12,108),UDim2.new(1,-24,0,29))
+local inputButton=button("Entrada protegida",settings,UDim2.fromOffset(12,144),UDim2.new(1,-24,0,29))
+local burstButton=button("Gravar diagnostico 6s",settings,UDim2.fromOffset(12,180),UDim2.new(1,-24,0,29))
+local copyButton=button("Copiar status",settings,UDim2.fromOffset(12,216),UDim2.new(1,-24,0,29))
+local counter=create("TextLabel",{
+    Position=UDim2.fromOffset(14,252),Size=UDim2.new(1,-28,0,40),BackgroundTransparency=1,
+    Text="",TextSize=10,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,
+    Font=Enum.Font.Gotham,TextColor3=Color3.fromRGB(100,107,121),ZIndex=6,
+},settings)
+local pill=button("M16 / off",gui,UDim2.new(1,-12,0,12),UDim2.fromOffset(92,28))
+pill.AnchorPoint=Vector2.new(1,0)
+pill.Visible=false
+pill.Name="M16Pill"
+state.hudButton=pill
 local function resizePanel()
-    local camera = Workspace.CurrentCamera
-    local height = camera and camera.ViewportSize.Y or 420
-    panel.Size = UDim2.fromOffset(248, state.minimized and 84 or math.min(474, math.max(230, height - 24)))
+    local camera=Workspace.CurrentCamera
+    local height=camera and camera.ViewportSize.Y or 420
+    panel.Size=UDim2.fromOffset(236,math.min(384,math.max(240,height-28)))
+    panel.Visible=not state.minimized
+    pill.Visible=state.minimized
+end
+local function selectTab(tab)
+    state.tab=tab
+    combat.Visible=tab=="Mira"
+    settings.Visible=tab=="Ajustes"
+    extra.CanvasSize=UDim2.fromOffset(0,tab=="Mira" and 206 or (state.reportBox and 628 or 300))
+    extra.CanvasPosition=Vector2.new(0,0)
+    combatTab.BackgroundColor3=tab=="Mira" and Color3.fromRGB(36,39,46) or Color3.fromRGB(19,21,25)
+    settingsTab.BackgroundColor3=tab=="Ajustes" and Color3.fromRGB(36,39,46) or Color3.fromRGB(19,21,25)
 end
 
 local function clearTarget()
@@ -164,15 +185,17 @@ local function clearTarget()
 end
 local function refreshControls()
     toggleButton.Text = state.enabled and "SILENT AIM: LIGADO" or "SILENT AIM: DESLIGADO"
-    toggleButton.BackgroundColor3 = state.enabled and Color3.fromRGB(26, 131, 95) or Color3.fromRGB(111, 57, 71)
+    toggleButton.BackgroundColor3 = state.enabled and Color3.fromRGB(48, 53, 63) or Color3.fromRGB(24, 26, 31)
     teamButton.Text = state.teamCheck and "Ignorar aliados: SIM" or "Ignorar aliados: NAO"
     predictionButton.Text = state.prediction and "Antecipar movimento: SIM" or "Antecipar movimento: NAO"
     partButton.Text = state.head and "Alvo: CABECA" or "Alvo: TORSO"
-    recoilButton.Text = state.recoilReady and (state.recoilEnabled and "Reduzir recuo: SIM (teste)" or "Reduzir recuo: NAO") or "Recuo: captura indisponivel"
+    recoilButton.Text = state.recoilReady and (state.recoilEnabled and "Reduzir recuo: SIM" or "Reduzir recuo: NAO") or "Recuo: captura indisponivel"
     hitboxButton.Text = state.hitboxEnabled and "Hitbox local: LIGADA" or "Hitbox local: DESLIGADA"
     hitboxLabel.Text = string.format("Torso: %d studs", state.hitboxSize)
     showHitboxButton.Text = state.showHitbox and "Mostrar hitbox: SIM" or "Mostrar hitbox: NAO"
-    inputButton.Text = state.analogGuard and (state.inputBindingCount > 0 and ("Bloquear analogico: SIM (" .. state.inputBindingCount .. ")") or "Analogico: filtro indisponivel") or "Bloquear analogico: NAO"
+    inputButton.Text = state.hookReady and (state.inputBindingCount > 0 and "Entrada protegida / nativa" or "Entrada protegida / envio") or "Entrada nao suportada"
+    fovButton.Text = state.showFov and "Mostrar FOV: SIM" or "Mostrar FOV: NAO"
+    pill.Text = state.burst.active and "REC / 6s" or (state.enabled and "M16 / aim" or (state.hitboxEnabled and "M16 / box" or "M16"))
     radiusLabel.Text = "FOV: " .. state.radius .. " px"
     ring.Size = UDim2.fromOffset(state.radius * 2, state.radius * 2)
 end
@@ -326,7 +349,7 @@ local function isMovementObject(object)
     for _ = 1, 12 do
         if not current or current == playerGui then break end
         local name = string.lower(current.Name)
-        if name:find("thumbstick", 1, true) or name:find("dpad", 1, true) then return true end
+        if name:find("thumbstick", 1, true) or name:find("thumbpad", 1, true) or name:find("dpad", 1, true) then return true end
         current = current.Parent
     end
     return false
@@ -337,13 +360,14 @@ local function protectedPosition(position)
         for _, object in ipairs(objects) do
             if isMovementObject(object) then return true, "analogico" end
             if object == panel or object:IsDescendantOf(panel) then return true, "painel" end
+            if object == state.hudButton then return true, "painel" end
         end
     end
     local touchGui = playerGui:FindFirstChild("TouchGui")
     if touchGui and touchGui.Enabled ~= false then
         for _, object in ipairs(touchGui:GetDescendants()) do
             local name = string.lower(object.Name)
-            if (name == "dynamicthumbstickframe" or name == "thumbstickframe" or name == "dpadframe") and object.Visible then
+            if (name == "dynamicthumbstickframe" or name == "thumbstickframe" or name == "thumbpadframe" or name == "dpadframe") and object.Visible then
                 local corner, size = object.AbsolutePosition, object.AbsoluteSize
                 if position.X >= corner.X and position.X <= corner.X + size.X
                     and position.Y >= corner.Y and position.Y <= corner.Y + size.Y then return true, "analogico" end
@@ -360,21 +384,82 @@ local function inputPosition(input)
 end
 local function rememberTouch(input)
     local position = inputPosition(input)
-    if not position then return end
+    if not position then
+        if input.UserInputType == Enum.UserInputType.MouseButton1 and not next(state.touchOrigins)
+            and (not state.lastTouch or os.clock() - state.lastTouch.time > 0.2) then state.usingTouch = false end
+        return
+    end
+    state.usingTouch = true
+    state.tool = weapon()
     local blocked, reason = protectedPosition(position)
     local known = state.touchOrigins[input]
     if known then blocked, reason = known.blocked, known.reason end
-    state.touchOrigins[input] = {blocked=blocked, reason=reason}
+    if not known then
+        state.inputSequence = state.inputSequence + 1
+        known = {blocked=blocked, reason=reason, input=input, order=state.inputSequence, fired=0}
+        state.touchOrigins[input] = known
+        if blocked then state.recentRelease = nil end
+    end
     state.lastTouch = {position=position, time=os.clock(), blocked=blocked}
     if not known then burstLine("TOUCH " .. (blocked and (reason or "UI") or "mundo") .. string.format(" x=%.0f y=%.0f", position.X, position.Y)) end
 end
 connect(UIS.TouchStarted, rememberTouch)
 connect(UIS.InputBegan, rememberTouch)
-connect(UIS.TouchEnded, function(input) state.touchOrigins[input] = nil end)
+connect(UIS.TouchEnded, function(input)
+    local entry = state.touchOrigins[input]
+    if entry and not entry.blocked and entry.fired == 0 and input.UserInputState ~= Enum.UserInputState.Cancel then
+        entry.expires = os.clock() + 0.16
+        state.recentRelease = entry
+    end
+    state.touchOrigins[input] = nil
+end)
+local function fireIntent()
+    if not state.usingTouch or not state.analogGuard then return true end
+    local newest = nil
+    for _, entry in pairs(state.touchOrigins) do
+        local mode = entry.input.UserInputState
+        local cancelled = mode == Enum.UserInputState.Cancel
+        local ended = mode == Enum.UserInputState.End
+        if not entry.blocked and not cancelled and (not ended or entry.fired == 0)
+            and (not newest or entry.order > newest.order) then newest = entry end
+    end
+    if newest then return true, newest end
+    local recent = state.recentRelease
+    if recent and recent.fired == 0 and os.clock() <= recent.expires then return true, recent end
+    return false
+end
+state.fireIntent = fireIntent
+state.cancelNative = function(tool)
+    if state.stopScheduled then return end
+    state.stopScheduled = true
+    task.defer(function()
+        state.stopScheduled = false
+        if state.active and not fireIntent() and tool.Parent == player.Character then
+            pcall(function() tool:Deactivate() end)
+        end
+    end)
+end
+state.touchRayArguments = function(args, entry)
+    if not state.usingTouch or not entry or not entry.input then return args end
+    if type(args[1]) ~= "number" or type(args[2]) ~= "number" then return args end
+    local position = entry.input.Position
+    local raw = Vector2.new(position.X, position.Y)
+    local requested = Vector2.new(args[1], args[2])
+    if state.offsetTouch ~= entry and (requested - raw).Magnitude <= 128 then
+        state.screenOffset = requested - raw
+        state.offsetTouch = entry
+    end
+    local x, y = raw.X + state.screenOffset.X, raw.Y + state.screenOffset.Y
+    if math.abs(x - args[1]) > 0.1 or math.abs(y - args[2]) > 0.1 then state.correctedTouchRays = state.correctedTouchRays + 1 end
+    local forwarded = table.pack(table.unpack(args, 1, args.n))
+    forwarded[1], forwarded[2] = x, y
+    return forwarded
+end
 
 local function filterInput(kind, args)
     if not state.active or not state.analogGuard or not state.supportedGame or not weapon() then return true end
     local first = args[1]
+    if kind == "Tool.Activated" then local allowed = fireIntent(); return allowed end
     if kind == "TouchTapInWorld" and typeof(first) == "Vector2" then
         return not protectedPosition(first)
     end
@@ -414,11 +499,25 @@ local function callbackOwner(callback)
         local ok, owner = pcall(function() return getfenv(callback).script end)
         if ok and owner and owner.Name == "Client" and owner.Parent == playerGui then return owner end
     end
+    if type(debug.info) == "function" then
+        local client = playerGui:FindFirstChild("Client")
+        local ok, source = pcall(debug.info, callback, "s")
+        if client and ok and type(source) == "string" then
+            local fullName = client:GetFullName()
+            if source == fullName or source == "@" .. fullName then return client end
+        end
+    end
 end
 local function refreshInputBindings()
+    local equipped = weapon()
+    if equipped and not state.inputToolSpecs then state.inputToolSpecs = setmetatable({}, {__mode="k"}) end
+    if equipped and not state.inputToolSpecs[equipped] then
+        state.inputToolSpecs[equipped] = true
+        table.insert(specs, {name="Tool.Activated",signal=equipped.Activated,wrapped={},tool=equipped})
+    end
     local active = {}
     for _, binding in ipairs(state.inputBindings) do
-        if binding.owner.Parent == playerGui then table.insert(active, binding)
+        if binding.owner.Parent == playerGui and (not binding.spec.tool or binding.spec.tool.Parent) then table.insert(active, binding)
         else
             binding.replacement:Disconnect()
             binding.spec.wrapped[binding.callback] = nil
@@ -426,8 +525,8 @@ local function refreshInputBindings()
         end
     end
     state.inputBindings = active
-    if type(getconnections) ~= "function" then state.inputStatus = "getconnections indisponivel; filtro nao instalado."; return end
-    if type(getfenv) ~= "function" then state.inputStatus = "getfenv indisponivel; filtro nao instalado."; return end
+    if type(getconnections) ~= "function" then state.inputStatus = "Protecao por toque e envio; callbacks indisponiveis."; return end
+    if type(getfenv) ~= "function" and type(debug.info) ~= "function" then state.inputStatus = "Protecao por envio; origem dos callbacks indisponivel."; return end
     for _, spec in ipairs(specs) do
         local ok, list = pcall(getconnections, spec.signal)
         if ok then
@@ -468,7 +567,7 @@ local function refreshInputBindings()
         end
     end
     state.inputStatus = state.inputBindingCount > 0 and (state.inputBindingCount .. " callbacks do Client filtrados; movimento preservado.")
-        or "Nenhum callback do Client identificado; filtro ainda nao ativo."
+        or "Protecao por envio ativa; callbacks locais nao identificados (efeitos locais ainda podem aparecer)."
 end
 state.observeWrite = function(object, property, value)
     local burst = state.burst
@@ -530,11 +629,36 @@ else
         local listener = controller.listener
         local method = methodName()
         if listener and listener.active and listener.supportedGame then
+            if method == "FireServer" and object.Name == "Hit" and object.Parent and object.Parent.Name == "Bullet" and clientCaller() then
+                local id = ...
+                local expiry = type(id) == "string" and listener.blockedBullets[id] or nil
+                if expiry and expiry >= os.clock() then
+                    listener.blockedHits = listener.blockedHits + 1
+                    return
+                end
+            end
             if method == "FireServer" and object.Name == "Fire" then
                 local folder = object.Parent
                 local tool = folder and folder.Parent
                 if folder and folder.Name == "Events" and tool and tool.Parent == player.Character
                     and (tool.Name == "M16" or tool.Name == "M4") and clientCaller() then
+                    listener.tool, listener.fireRemote = tool, object
+                    listener.lastKickAt = os.clock()
+                    local allowed, touch = listener.fireIntent()
+                    if not allowed then
+                        local args = table.pack(...)
+                        local id = args[3]
+                        if type(id) == "string" then
+                            if not listener.blockedBullets[id] then table.insert(listener.blockedBulletOrder, id) end
+                            listener.blockedBullets[id] = os.clock() + 12
+                            if #listener.blockedBulletOrder > 256 then listener.blockedBullets[table.remove(listener.blockedBulletOrder, 1)] = nil end
+                        end
+                        listener.blockedShots = listener.blockedShots + 1
+                        listener.writeLog("FIRE BLOQUEADO: nenhum toque de disparo")
+                        listener.cancelNative(tool)
+                        return
+                    end
+                    if touch then touch.fired = touch.fired + 1 end
                     listener.lastFire = os.clock()
                     listener.shots = listener.shots + 1
                     if listener.raysSinceFire == 0 then listener.cachedShots = listener.cachedShots + 1 end
@@ -548,16 +672,19 @@ else
                     end
                     listener.raysSinceFire = 0
                 end
-            elseif (listener.enabled or listener.burst.active) and object == Workspace.CurrentCamera
+            elseif (listener.enabled or listener.burst.active or listener.analogGuard) and object == Workspace.CurrentCamera
                 and (method == "ViewportPointToRay" or method == "ScreenPointToRay") and clientCaller() then
                 -- Chama o metodo original antes de fazer consultas ao mundo, preservando
                 -- o contexto de __namecall e todos os retornos alem do raio.
-                local results = table.pack(original(object, ...))
+                local args = table.pack(...)
+                local allowed, touch = listener.fireIntent()
+                if allowed and listener.tool and listener.tool.Parent == player.Character then args = listener.touchRayArguments(args, touch) end
+                local results = table.pack(original(object, table.unpack(args, 1, args.n)))
                 listener.lastRayAt = os.clock()
                 listener.raysSinceFire = listener.raysSinceFire + 1
                 local ok, replacement = pcall(function()
                     local ray = results[1]
-                    if not listener.enabled or typeof(ray) ~= "Ray" or not listener.resolveShot then return nil end
+                    if not allowed or not listener.enabled or typeof(ray) ~= "Ray" or not listener.resolveShot then return nil end
                     local position = listener.resolveShot(ray.Origin)
                     if not position then return nil end
                     local direction = position - ray.Origin
@@ -613,12 +740,12 @@ elseif state.hookReady then
             and not listener.burst.active
             and object == Workspace.CurrentCamera and typeof(value) == "CFrame"
             and listener.tool and listener.tool.Parent == player.Character
-            and os.clock() - listener.lastFire <= 0.18 and clientCaller() then
+            and os.clock() - listener.lastKickAt <= 0.05 and clientCaller() then
             local ok, replacement = pcall(function()
                 local current = object.CFrame
-                if (value.Position - current.Position).Magnitude > 0.75 then return nil end
+                if (value.Position - current.Position).Magnitude > 0.02 then return nil end
                 local _, angle = current.Rotation:ToObjectSpace(value.Rotation):ToAxisAngle()
-                if angle < 0.00001 or angle > math.rad(12) then return nil end
+                if angle < 0.00001 or angle > math.rad(2.25) then return nil end
                 return CFrame.new(value.Position) * current.Rotation
             end)
             if ok and replacement then
@@ -650,7 +777,7 @@ local function resolveTarget(shotOrigin, isShot)
     if not state.active then return unavailable("Desativado.") end
     if not state.supportedGame then return unavailable("Adaptado ao Custom Minigames informado.") end
     if not state.hookReady then return unavailable(state.hookError or "Captura indisponivel.") end
-    if not state.enabled then return unavailable("Desligado. Equipe a M16.") end
+    if not state.enabled then return unavailable(state.tool and "M16 pronta" or "Equipe a M16") end
     if not state.tool then return unavailable("Equipe a M16 para usar.") end
     if not state.client then return unavailable("Aguardando PlayerGui.Client.") end
     local camera = state.camera
@@ -709,9 +836,9 @@ local function update()
     resizePanel()
     status.Text = state.lastReason
     counter.Text = string.format("Raios: %d | tiros: %d | recuo: %d\nTorso: %d | toques bloqueados: %d | erros: %d", state.redirects, state.shots, state.recoilChanges, state.hitboxCount, state.blockedInputs, state.errors)
-    ring.Visible = state.enabled and state.supportedGame and state.hookReady
-    dot.Visible = state.eligible
-    ringStroke.Color = state.eligible and Color3.fromRGB(255, 205, 92) or Color3.fromRGB(97, 204, 242)
+    ring.Visible = state.showFov and state.enabled and state.supportedGame and state.hookReady
+    dot.Visible = state.showFov and state.eligible
+    ringStroke.Color = state.eligible and Color3.fromRGB(224, 228, 237) or Color3.fromRGB(127, 134, 149)
     if state.eligible and state.targetScreen then dot.Position = UDim2.fromOffset(state.targetScreen.X, state.targetScreen.Y) end
 end
 
@@ -748,8 +875,10 @@ connect(showHitboxButton.Activated, function()
     state.showHitbox = not state.showHitbox
     updateHitboxes(); refreshControls(); update()
 end)
+connect(fovButton.Activated, function() state.showFov = not state.showFov; refreshControls(); update() end)
+connect(combatTab.Activated, function() selectTab("Mira") end)
+connect(settingsTab.Activated, function() selectTab("Ajustes") end)
 connect(inputButton.Activated, function()
-    state.analogGuard = not state.analogGuard
     refreshInputBindings(); refreshControls(); update()
     status.Text = state.inputStatus
 end)
@@ -769,14 +898,15 @@ connect(burstButton.Activated, function()
         state.minimized = burst.previousMinimized
         extra.Visible = not state.minimized
         minimizeButton.Text = state.minimized and "+" or "-"
-        title.Text = "Custom Minigames | v3"
+        title.Text = "M16"
         resizePanel()
+        refreshControls()
         status.Text = "Gravacao concluida. Toque COPIAR STATUS."
     end)
 end)
 connect(copyButton.Activated, function()
     local report = {
-        "CM M16 v3 | PlaceId=" .. tostring(game.PlaceId),
+        "CM M16 v4 | PlaceId=" .. tostring(game.PlaceId),
         "Aim=" .. tostring(state.enabled) .. " FOV=" .. state.radius .. " torso=" .. tostring(not state.head),
         "Previsao=" .. tostring(state.prediction) .. " aliados=" .. tostring(state.teamCheck),
         "Hitbox=" .. tostring(state.hitboxEnabled) .. " torso_studs=" .. state.hitboxSize .. " quantidade=" .. state.hitboxCount,
@@ -784,6 +914,7 @@ connect(copyButton.Activated, function()
         "Raios=" .. state.redirects .. " tiros=" .. state.shots .. " consultas-no-tiro=" .. state.resolutions .. " sem-alvo=" .. state.misses .. " erros=" .. state.errors,
         "Arma=" .. (state.tool and state.tool.Name or "nenhuma"), state.lastReason,
         "Analogico=" .. tostring(state.analogGuard) .. " callbacks=" .. state.inputBindingCount .. " bloqueados=" .. state.blockedInputs,
+        "Tiros_bloqueados=" .. state.blockedShots .. " impactos_bloqueados=" .. state.blockedHits .. " coordenadas_corrigidas=" .. state.correctedTouchRays,
         state.inputStatus,
         "Disparos_sem_novo_raio=" .. state.cachedShots .. " (pode indicar direcao reutilizada; nao indica acerto)",
     }
@@ -803,16 +934,17 @@ connect(copyButton.Activated, function()
     else
         if not state.reportBox then
             state.reportBox = create("TextBox", {
-                Position=UDim2.fromOffset(10, 490), Size=UDim2.new(1, -20, 0, 320),
+                Position=UDim2.fromOffset(10, 304), Size=UDim2.new(1, -20, 0, 320),
                 BackgroundColor3=Color3.fromRGB(16, 19, 28), TextColor3=Color3.fromRGB(235, 240, 248),
                 MultiLine=true, ClearTextOnFocus=false, TextWrapped=true,
                 TextXAlignment=Enum.TextXAlignment.Left, TextYAlignment=Enum.TextYAlignment.Top,
                 Font=Enum.Font.Code, TextSize=11, ZIndex=7,
-            }, extra)
+            }, settings)
         end
         state.reportBox.Text = text
-        extra.CanvasSize = UDim2.fromOffset(0, 820)
-        extra.CanvasPosition = Vector2.new(0, 490)
+        settings.Size = UDim2.new(1, 0, 0, 628)
+        selectTab("Ajustes")
+        extra.CanvasPosition = Vector2.new(0, 304)
         state.reportBox:CaptureFocus()
         status.Text = "Segure no texto: Selecionar tudo > Copiar."
     end
@@ -822,6 +954,11 @@ connect(minimizeButton.Activated, function()
     extra.Visible = not state.minimized
     resizePanel()
     minimizeButton.Text = state.minimized and "+" or "-"
+end)
+connect(pill.Activated, function()
+    state.minimized = false
+    extra.Visible = true
+    resizePanel()
 end)
 local function stop()
     if not state.active then return end
@@ -859,5 +996,6 @@ connect(RunService.Heartbeat, function(dt)
     if elapsed >= 0.06 then elapsed = 0; update() end
 end)
 refreshInputBindings()
+selectTab("Mira")
 refreshControls()
 update()
