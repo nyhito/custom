@@ -1,5 +1,5 @@
--- CM PLATAFORMAS DIAG v1: leitura local, sem mover personagem ou alterar plataformas.
--- Selecione um piso, grave a rodada e copie o relatorio. Nao preve dados do servidor.
+-- CM PLATAFORMAS DIAG v2: observa OnClientEvent e compara com o aviso da cor.
+-- Nao envia eventos, nao substitui callbacks e nao preve dados ausentes do cliente.
 local Players=game:GetService("Players")
 local Workspace=game:GetService("Workspace")
 local RS=game:GetService("ReplicatedStorage")
@@ -13,10 +13,13 @@ if type(getgenv)=="function"then
     local ok,value=pcall(getgenv)
     if ok and type(value)=="table"then env=value end
 end
-local KEY="__CM_PLATFORM_DIAG_V1"
-local previous=env[KEY]
-if type(previous)=="table"and type(previous.close)=="function"then pcall(previous.close)end
-local state={alive=true,picking=false,parts={},connections={},duration=30,report=nil,errors=0}
+local KEY="__CM_PLATFORM_DIAG_V2"
+local LEGACY_KEY="__CM_PLATFORM_DIAG_V1" -- Somente para encerrar a versao antiga ao atualizar.
+for _,key in ipairs({KEY,LEGACY_KEY})do
+    local previous=env[key]
+    if type(previous)=="table"and type(previous.close)=="function"then pcall(previous.close)end
+end
+local state={version=2,alive=true,picking=false,parts={},connections={},duration=45,report=nil,errors=0}
 env[KEY]=state
 local status,capture,gui,popup
 local refresh=function()end
@@ -168,6 +171,19 @@ local function selectFloor(part)
     status.Text=#parts.." partes candidatas. Grave antes de a cor ser anunciada."
     refresh()
 end
+local function autoFloor()
+    local map=Workspace:FindFirstChild("Map")
+    local floor=map and map:FindFirstChild("Platforms")
+    if not floor then return false end
+    local parts={}
+    for _,name in ipairs({"Brown","Pink","White","Purple","Yellow","Blue","Green"})do
+        local part=floor:FindFirstChild(name)
+        if part and part:IsA("BasePart")then table.insert(parts,part)end
+    end
+    if #parts<3 then return false end
+    state.picked=parts[1]state.parts=parts state.selectionOmitted=0 state.picking=false
+    return true
+end
 local function pickScreen(position,processed)
     if not state.picking or processed then return end
     local camera=Workspace.CurrentCamera
@@ -180,10 +196,12 @@ local function pickScreen(position,processed)
     if hit then selectFloor(hit.Instance)else status.Text="Nenhum piso atingido. Toque na plataforma de novo."end
 end
 local function visible(object)
+    if(read(object,"TextTransparency")or 0)>=.98 then return false end
     local current=object
     while current and current~=playerGui do
         if current:IsA("GuiObject")and not current.Visible then return false end
         if current:IsA("ScreenGui")and not current.Enabled then return false end
+        if current:IsA("CanvasGroup")and(read(current,"GroupTransparency")or 0)>=.98 then return false end
         current=current.Parent
     end
     return current==playerGui
@@ -234,14 +252,210 @@ local function partInfo(part,index)
     end
     return table.concat(lines,"\n")
 end
+local function roundLabel(object)
+    local core=playerGui:FindFirstChild("Core")
+    local holder=core and core:FindFirstChild("MessageHolder")
+    return holder~=nil and object.Name=="Message"and object:IsDescendantOf(holder)
+end
+local function payloadInfo(args,session)
+    local found,seen,indices={},{},{}
+    local budget,limited=80,false
+    local hasRGB=false
+    local function foundAt(color,location)
+        if not color then return end
+        if not found[color]then found[color]={}end
+        if #found[color]<4 then table.insert(found[color],location)end
+    end
+    local function matchRGB(value,location)
+        hasRGB=true
+        for _,entry in ipairs(session.palette)do
+            local d=(value.R-entry.rgb.R)^2+(value.G-entry.rgb.G)^2+(value.B-entry.rgb.B)^2
+            if d<=.00015 then foundAt(entry.color,location..":RGB-proximo")end
+        end
+    end
+    local safeKeys={color=true,colour=true,cor=true,message=true,text=true,args=true,data=true,payload=true,
+        selected=true,chosen=true,target=true,safe=true,index=true,duration=true,delay=true,time=true,timestamp=true,round=true}
+    local function keyName(key,index)
+        if type(key)=="number"then return tostring(key)end
+        if type(key)=="string"then
+            local clean=normalize(key):gsub(" ","")
+            if #clean<=32 and(safeKeys[clean]or relevant(clean))then return clean end
+        end
+        return"k"..index
+    end
+    local visit
+    visit=function(value,location,depth)
+        budget=budget-1
+        if budget<0 then limited=true return"<limite>"end
+        local kind=typeof(value)
+        if kind=="string"then
+            local text=normalize(value:sub(1,384))
+            local literal=COLOR_WORDS[text]
+            if literal then foundAt(literal,location..":literal")return"cor:"..literal end
+            local words={}for word in text:gmatch("%S+")do
+                local color=COLOR_WORDS[word]
+                if color and not words[color]then words[color]=true foundAt(color,location..":texto")end
+            end
+            local list={}for color in pairs(words)do table.insert(list,color)end table.sort(list)
+            return"<string:"..#value..(#list>0 and" cores="..table.concat(list,",")or"")..">"
+        elseif kind=="Color3"then matchRGB(value,location)return rgb(value)
+        elseif kind=="BrickColor"then
+            matchRGB(value.Color,location)
+            foundAt(COLOR_WORDS[normalize(value.Name)],location..":BrickColor")
+            return"BrickColor("..rgb(value.Color)..")"
+        elseif kind=="Instance"then
+            local floor=state.picked and state.picked.Parent
+            if floor and value:IsDescendantOf(floor)then
+                foundAt(COLOR_WORDS[normalize(value.Name)],location..":plataforma")
+                return value.ClassName.."("..path(value)..")"
+            end
+            return"<Instance:"..value.ClassName..">"
+        elseif kind=="number"then
+            if value>=0 and value<=7 and value==math.floor(value)and #indices<8 then table.insert(indices,location.."="..value)end
+            return value==value and math.abs(value)<math.huge and fmt(value)or"<numero-nao-finito>"
+        elseif kind=="boolean"or value==nil then return tostring(value)
+        elseif kind=="table"then
+            if seen[value]then return"<referencia-repetida>"end
+            if depth>=3 then limited=true return"<tabela:limite-profundidade>"end
+            seen[value]=true
+            local entries={}local count=0
+            for key,item in next,value do
+                count=count+1
+                if count>20 then limited=true break end
+                local name=keyName(key,count)
+                table.insert(entries,name.."="..visit(item,location.."."..name,depth+1))
+                if budget<=0 then limited=true break end
+            end
+            return"{"..table.concat(entries,",").."}"
+        end
+        return"<"..kind..">"
+    end
+    local items={}
+    for i=1,math.min(args.n,8)do table.insert(items,"a"..i.."="..visit(args[i],"a"..i,0))end
+    if args.n>8 then limited=true end
+    local colors={}for color in pairs(found)do table.insert(colors,color)end table.sort(colors)
+    local locations={}for _,color in ipairs(colors)do table.insert(locations,color..":"..table.concat(found[color],"/"))end
+    return {colors=found,colorNames=colors,description=table.concat(items," "):sub(1,900),
+        locations=table.concat(locations," "):sub(1,650),limited=limited,hasRGB=hasRGB,indices=indices}
+end
+local function observeRemotes(session,roots)
+    local seen={}
+    local function watch(object)
+        if seen[object]then return end
+        local eventObject=object:IsA("RemoteEvent")or object:IsA("UnreliableRemoteEvent")
+        local callbackObject=object:IsA("RemoteFunction")
+        if not eventObject and not callbackObject then return end
+        seen[object]=true
+        local name=path(object)
+        local lower=name:lower()
+        for _,skip in ipairs({"chat","whisper","bubble","voice","voip","purchase","receipt","auth"})do
+            if lower:find(skip,1,true)then session.remoteExcluded=session.remoteExcluded+1 return end
+        end
+        if callbackObject then
+            session.remoteFunctions=session.remoteFunctions+1
+            if session.remoteFunctions<=12 then table.insert(session.initial,"RemoteFunction NAO OBSERVADA "..name)end
+            return
+        end
+        if #session.remotes>=200 then session.remoteLimit=session.remoteLimit+1 return end
+        local inbound=read(object,"OnClientEvent")
+        if not inbound then session.remoteUnavailable=session.remoteUnavailable+1 return end
+        local info={name=name,received=0,parsed=0,candidates=0,sampledOut=0,window=-math.huge,windowCount=0}
+        table.insert(session.remotes,info)
+        connect(inbound,function(...)
+            if state.session~=session then return end
+            local now=os.clock()
+            info.received=info.received+1 session.received=session.received+1
+            if now-info.window>=1 then info.window=now info.windowCount=0 end
+            info.windowCount=info.windowCount+1
+            if info.windowCount>30 then info.sampledOut=info.sampledOut+1 session.remoteSampledOut=session.remoteSampledOut+1 return end
+            local result=payloadInfo(table.pack(...),session)
+            info.parsed=info.parsed+1
+            if result.limited then session.payloadLimited=session.payloadLimited+1 end
+            local candidate=#result.colorNames>0 or result.hasRGB or #result.indices>0 and(relevant(name)or info.parsed<=4)
+            if candidate then
+                info.candidates=info.candidates+1
+                local item={time=now,source=name,colors=result.colors,colorNames=result.colorNames,
+                    description=result.description,locations=result.locations,limited=result.limited,indices=result.indices}
+                if #session.remoteCandidates<180 then
+                    table.insert(session.remoteCandidates,item)
+                else session.remoteCandidateOmitted=session.remoteCandidateOmitted+1 end
+                event("REMOTE_SINAL",name.." cores="..table.concat(result.colorNames,",")
+                    .." indices="..table.concat(result.indices,",").." campos="..result.locations.." "..result.description)
+            elseif info.parsed<=2 and session.genericPackets<32 then
+                session.genericPackets=session.genericPackets+1 event("REMOTE_TIPOS",name.." "..result.description)
+            end
+        end,session.connections)
+    end
+    for _,root in ipairs(roots)do
+        for _,object in ipairs(root:GetDescendants())do watch(object)end
+        connect(root.DescendantAdded,watch,session.connections)
+    end
+end
+local function comparisonLines(session)
+    local lines={"-- COMPARACAO DE CORES RECEBIDAS E AVISOS --",
+        "Delta positivo: callback com cor observado antes do aviso; nao prova escolha da rodada.",
+        "Ate 50ms de diferenca: quase simultaneo/ordem dos callbacks, sem antecipacao demonstrada.",
+        "Avisos detectados por sondagem podem atrasar ate 200ms; JANELA_SONDAGEM nao demonstra antecipacao.",
+        "Paletas com varias cores nao identificam uma escolha unica. Confirme em rodadas diferentes."}
+    local previous=session.start-.051
+    for index,cue in ipairs(session.cueEntries)do
+        table.insert(lines,"AVISO #"..index.." "..cue.color.." +"..fmt(cue.time-session.start).."s"
+            .." origem="..cue.source..(cue.initial and" [JA VISIVEL NO INICIO; recepcao anterior nao capturada]"or""))
+        local matches,indices={},{}
+        for _,packet in ipairs(session.remoteCandidates)do
+            if packet.time>previous+.05 and packet.time<=cue.time+.05 then
+                if packet.colors[cue.color]then table.insert(matches,packet)
+                elseif #packet.colorNames==0 and #packet.indices>0 then table.insert(indices,packet)end
+            end
+        end
+        table.sort(matches,function(a,b)return a.time>b.time end)
+        if #matches==0 then table.insert(lines,"  Nenhum pacote com essa cor correspondeu neste intervalo/escopo.")end
+        for i=1,math.min(5,#matches)do
+            local packet=matches[i]
+            local delta=cue.time-packet.time
+            local classification=math.abs(delta)<=.05 and"QUASE_SIMULTANEO"
+                or delta<=(cue.pollWindow+.05)and"JANELA_SONDAGEM"or"CANDIDATO_ANTERIOR"
+            table.insert(lines,"  "..classification.." delta="..fmt(delta).."s "..packet.source
+                .." cores="..table.concat(packet.colorNames,",")..(#packet.colorNames>1 and" [VARIAS_CORES]"or"")
+                .." campos="..packet.locations..(packet.limited and" [PAYLOAD_LIMITADO]"or""))
+        end
+        table.sort(indices,function(a,b)return a.time>b.time end)
+        for i=1,math.min(3,#indices)do
+            local packet=indices[i]
+            table.insert(lines,"  NUMERO_NAO_MAPEADO delta="..fmt(cue.time-packet.time).."s "..packet.source
+                .." "..table.concat(packet.indices,",").." [SEM ASSOCIACAO DE COR CONFIRMADA]")
+        end
+        previous=cue.time
+    end
+    if #session.cueEntries==0 then table.insert(lines,"Nenhum aviso de cor foi observado em Core.MessageHolder.Message.")end
+    table.insert(lines,"-- REMOTES OBSERVADOS (max 40 nesta lista) --")
+    for i=1,math.min(40,#session.remotes)do
+        local item=session.remotes[i]
+        table.insert(lines,item.name.." recebidos="..item.received.." lidos="..item.parsed
+            .." candidatos="..item.candidates.." limite_taxa="..item.sampledOut)
+    end
+    return lines
+end
 local finish
 local function start()
     if state.session then finish("interrompido")return end
+    autoFloor()
     if not state.picked or not state.picked.Parent then status.Text="Selecione um piso primeiro."return end
     state.picking=false
     local session={start=os.clock(),serverStart=serverTime(),events={},initial={},connections={},lastEvent={},
-        omitted=0,throttled=0,errors=0,textCount=0,stateCount=0,cues=0,watched={},texts={},partCount=0,lastPoll=0}
+        omitted=0,throttled=0,errors=0,textCount=0,stateCount=0,cues=0,watched={},texts={},partCount=0,lastPoll=0,
+        remotes={},remoteCandidates={},cueEntries={},palette={},received=0,remoteExcluded=0,remoteFunctions=0,
+        remoteLimit=0,remoteUnavailable=0,remoteSampledOut=0,payloadLimited=0,remoteCandidateOmitted=0,genericPackets=0,
+        bootstrapping=true}
     state.session=session session.deadline=session.start+state.duration
+    for _,part in ipairs(state.parts)do
+        local color=COLOR_WORDS[normalize(part.Name)]
+        if color then table.insert(session.palette,{color=color,rgb=part.Color})end
+    end
+    local roots={RS,playerGui}
+    local mapRoot=Workspace:FindFirstChild("Map")or state.picked.Parent
+    if mapRoot and mapRoot~=Workspace then table.insert(roots,mapRoot)end
+    observeRemotes(session,roots)
     local function watchAttributes(object)
         local text=attributes(object)
         if text~=""then table.insert(session.initial,"ATR "..path(object).." "..text)end
@@ -259,7 +473,7 @@ local function start()
         watchAttributes(part)
         for _,property in ipairs({"Color","BrickColor","Transparency","LocalTransparencyModifier","CanCollide","CanTouch","CanQuery","CFrame","Size","Parent"})do
             signal(part,property,function()
-                event("P"..index,property.."="..summary(read(part,property)),"P"..index..property,property=="CFrame"and .3 or .02)
+                event("P"..index,property.."="..summary(read(part,property)),"P"..index..property,property=="CFrame"and .75 or .02)
             end,session.connections)
         end
     end
@@ -300,9 +514,13 @@ local function start()
         record.poll=detail~=nil or relevant(object.Name)or normalize(object.Name):find("message",1,true)~=nil
         if detail and detail~=record.last then
             event("GUI",detail.." origem="..source)
-            local signature=cue and shown and cue or nil
+            local signature=cue and shown and roundLabel(object)and cue or nil
             if signature and signature~=record.lastCue then
                 session.cues=session.cues+1 session.lastCue=cue
+                if #session.cueEntries<32 then
+                    table.insert(session.cueEntries,{color=cue,time=os.clock(),initial=session.bootstrapping,
+                        source=source,pollWindow=source=="sondagem200ms"and .2 or 0})
+                else session.cueOmitted=(session.cueOmitted or 0)+1 end
                 event("ANUNCIO_CANDIDATO",cue.." label="..path(object))
                 print("[CM PLAT DIAG] aviso candidato: "..cue.." | "..fmt(os.clock()-session.start).."s")
             end
@@ -313,7 +531,7 @@ local function start()
     local function watchText(object)
         if session.texts[object]or session.textCount>=384 or not gameText(object)then return end
         session.textCount=session.textCount+1 session.texts[object]={}
-        for _,property in ipairs({"Text","ContentText","LocalizedText","Visible","TextColor3"})do
+        for _,property in ipairs({"Text","ContentText","LocalizedText","Visible","TextColor3","TextTransparency"})do
             signal(object,property,function()inspectText(object,"sinal:"..property)end,session.connections)
         end
         inspectText(object,"inicial")
@@ -334,20 +552,31 @@ local function start()
             if object.Parent and record.poll then inspectText(object,"sondagem200ms")end
         end
     end
+    session.bootstrapping=false
     event("INICIO","coleta de leitura local")
-    capture.Text="Parar coleta"status.Text="Gravando. Espere anunciar a cor e sumirem os pisos."
+    capture.Text="Parar coleta"status.Text="Gravando eventos recebidos. Espere algumas cores."
     print("[CM PLAT DIAG] gravando "..state.duration.."s | partes="..session.partCount)
 end
 local function report(session,reason)
-    local lines={"CM PLATAFORMAS DIAG v1 | PlaceId="..tostring(game.PlaceId).." GameId="..tostring(game.GameId),
+    local lines={"CM PLATAFORMAS DIAG v2 | PlaceId="..tostring(game.PlaceId).." GameId="..tostring(game.GameId),
         "Inicio_srv="..fmt(session.serverStart).." fim_srv="..fmt(serverTime()).." duracao="..fmt(os.clock()-session.start).."s fim="..reason,
         "Piso_selecionado="..path(state.picked).." partes="..session.partCount.." candidatos_excedentes="..tostring(state.selectionOmitted or 0),
         "Textos_observados="..session.textCount.." objetos_estado="..session.stateCount.." anuncios_candidatos="..session.cues,
         "Eventos="..#session.events.." omitidos="..session.omitted.." atualizacoes_agrupadas="..session.throttled.." erros="..session.errors,
+        "Remotes_observados="..#session.remotes.." pacotes_recebidos="..session.received.." sinais_candidatos="..#session.remoteCandidates,
+        "Excluidos="..session.remoteExcluded.." RemoteFunctions_nao_observadas="..session.remoteFunctions
+            .." indisponiveis="..session.remoteUnavailable.." limite_remotes="..session.remoteLimit,
+        "Pacotes_fora_limite_taxa="..session.remoteSampledOut.." payloads_limitados="..session.payloadLimited
+            .." candidatos_omitidos="..session.remoteCandidateOmitted.." avisos_fora_da_comparacao="..(session.cueOmitted or 0),
         "Leitura do cliente; sinais e sondagens nao revelam o instante da decisao no servidor.",
         "Uma cor em atributo/Value antes do aviso e uma pista, nao prova que seja a proxima cor.",
         "Ausencia de sinal nao prova ausencia de dados: ha limites de escopo, amostragem e objetos.",
-        "Nao observa remotes, scripts, chat ou codigo do servidor. Nao move personagem nem altera pisos.",
+        "OnClientEvent e passivo. Nao envia remotes, nao troca OnClientInvoke e nao altera retornos/callbacks do jogo.",
+        "Horarios medem execucao de callbacks no cliente; nao demonstram ordem dos pacotes ou decisao no servidor.",
+        "Visibilidade logica da GUI nao mede o instante do primeiro pixel renderizado.",
+        "Exclui caminhos de chat/voz/pagamentos/autenticacao. Strings dos pacotes sao omitidas, exceto nomes de cores.",
+        "Escopo de eventos: ReplicatedStorage, PlayerGui e mapa. Max 200 remotes, 30 leituras/s por remoto e 180 candidatos.",
+        "Nao move personagem nem altera pisos. Sem dados locais antes do aviso, nao ha previsao demonstrada.",
         "Partes proximas sao candidatas por geometria; podem incluir decoracao. RGB pode diferir de textura.",
         "-- ESTADO INICIAL --"}
     local function appendBounded(items,budget)
@@ -357,9 +586,11 @@ local function report(session,reason)
         end
         if omitted>0 then table.insert(lines,"["..omitted.." registros omitidos por limite desta secao]")end
     end
-    appendBounded(session.initial,12000)
+    appendBounded(comparisonLines(session),9000)
+    table.insert(lines,"-- ESTADO INICIAL (CONTINUACAO) --")
+    appendBounded(session.initial,8000)
     table.insert(lines,"-- LINHA DO TEMPO --")
-    appendBounded(session.events,26000)
+    appendBounded(session.events,20000)
     if session.lastError then table.insert(lines,"Ultimo_erro="..session.lastError)end
     local output=table.concat(lines,"\n")
     if #output>42000 then output=output:sub(1,41800).."\n[RELATORIO TRUNCADO POR LIMITE DE TAMANHO]"end
@@ -398,16 +629,16 @@ local function button(name,text,x,y,w,parent)
         TextSize=12,TextColor3=Color3.fromRGB(235,237,242),AutoButtonColor=true},parent or panel)
     rounded(object,8)return object
 end
-local title=label("PLATAFORMAS / DIAG",14,0,200,36)title.Active=true title.Font=Enum.Font.GothamBold
+local title=label("PISOS / DIAG V2",14,0,200,36)title.Active=true title.Font=Enum.Font.GothamBold
 local hide=button("Hide","−",224,4,26)
 local close=button("Close","×",256,4,26)
 local choose=button("SelectFloor","1. Selecionar piso",14,43,266)
-status=label("Toque em Selecionar piso e depois em um dos hexagonos.",14,83,266,46)
+status=label("Entre no minigame e grave antes de anunciar a cor. Piso automatico quando disponivel.",14,83,266,46)
 local lengthLabel=label("Duracao (s)",14,136,135,28)
-local lengthBox=ui("TextBox",{Name="Duration",Text="30",Position=UDim2.fromOffset(222,136),Size=UDim2.fromOffset(58,28),
+local lengthBox=ui("TextBox",{Name="Duration",Text="45",Position=UDim2.fromOffset(222,136),Size=UDim2.fromOffset(58,28),
     ClearTextOnFocus=false,BackgroundColor3=Color3.fromRGB(29,31,38),BorderSizePixel=0,Font=Enum.Font.Gotham,
     TextSize=12,TextColor3=Color3.fromRGB(230,233,241)},panel)rounded(lengthBox,7)
-capture=button("Capture","Gravar 30 s",14,181,128)
+capture=button("Capture","Gravar 45 s",14,181,128)
 local reportButton=button("Report","Relatorio",152,181,128)
 local mini=button("Mini","PISOS / DIAG",14,90,118,gui)mini.Visible=false
 refresh=function()choose.Text=state.picking and"Toque em um hexagono..."or"1. Selecionar piso"end
@@ -450,7 +681,7 @@ end)
 connect(lengthBox.FocusLost,function()
     if state.session then lengthBox.Text=tostring(state.duration)return end
     local value=tonumber(lengthBox.Text)
-    if value and value==value then state.duration=math.floor(math.clamp(value,10,60))end
+    if value and value==value then state.duration=math.floor(math.clamp(value,10,90))end
     lengthBox.Text=tostring(state.duration)capture.Text="Gravar "..state.duration.." s"
 end)
 connect(capture.Activated,start)
@@ -476,8 +707,8 @@ connect(RunService.Heartbeat,function()
     if not session then return end
     if os.clock()>=session.deadline then finish("tempo encerrado")return end
     if session.poll then session.poll()end
-    status.Text="Gravando: "..math.ceil(session.deadline-os.clock()).."s | partes="..session.partCount
-        .." | avisos="..session.cues..(session.lastCue and" ("..session.lastCue..")"or"")
+    status.Text="Gravando: "..math.ceil(session.deadline-os.clock()).."s | pacotes="..session.received
+        .."\nAvisos="..session.cues.." | candidatos="..#session.remoteCandidates
 end)
 state.close=function()
     if not state.alive then return end
@@ -487,4 +718,5 @@ state.close=function()
 end
 connect(close.Activated,state.close)
 connect(gui.Destroying,state.close)
-print("[CM PLAT DIAG] carregado | selecione um piso, grave e copie o relatorio")
+autoFloor()refresh()
+print("[CM PLAT DIAG v2] carregado | grave antes do aviso; aguarde cores diferentes e copie o relatorio")
