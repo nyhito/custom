@@ -1,4 +1,4 @@
--- CM DODGEBALL AUTO v1 | Custom Minigames | mesmo nome de upload do diagnostico.
+-- CM DODGEBALL AUTO v2 | Custom Minigames | mesmo nome de upload do diagnostico.
 -- Bolas: trajetoria linear. Movimento: Humanoid:Move e pulo normal, sem alterar CFrame/WalkSpeed.
 local Players=game:GetService("Players")
 local Workspace=game:GetService("Workspace")
@@ -8,14 +8,15 @@ local me=Players.LocalPlayer
 if not me then return end
 local env=_G
 if type(getgenv)=="function"then local ok,value=pcall(getgenv)if ok and type(value)=="table"then env=value end end
-local KEY="__CM_DODGEBALL_AUTO_V1"
-for _,key in ipairs({KEY,"__CM_DODGEBALL_DIAG_V1","__CM_PLATFORM_DIAG_V3","__CM_PLATFORM_DIAG_V2","__CM_PLATFORM_DIAG_V1"})do
+local KEY="__CM_DODGEBALL_AUTO_V2"
+for _,key in ipairs({KEY,"__CM_DODGEBALL_AUTO_V1","__CM_DODGEBALL_DIAG_V1","__CM_PLATFORM_DIAG_V3","__CM_PLATFORM_DIAG_V2","__CM_PLATFORM_DIAG_V1"})do
     local old=env[key]if type(old)=="table"and type(old.close)=="function"then pcall(old.close)end
 end
 local ZERO=Vector3.new(0,0,0)
 local state={alive=true,enabled=false,connections={},balls={},ids=setmetatable({},{__mode="k"}),nextId=0,command=nil,
-    dodges=0,jumps=0,blocked=0,errors=0,ignoredGray=0,ignoredOwn=0,frames=0,
-    log={},team="desconhecido",lastScan=-10,lastThink=-10,lastUI=-10,lastJump=-10,lastAction=-10}
+    dodges=0,jumps=0,jumpRequests=0,jumpMissed=0,blocked=0,errors=0,ignoredGray=0,ignoredOwn=0,frames=0,
+    stalled=0,planMsMax=0,frameInterval=.017,bodyParts={},nextBody=0,
+    log={},team="desconhecido",lastScan=-10,lastUI=-10,lastJump=-10,lastAction=-10}
 env[KEY]=state
 local status,toggle,mini,gui,popup
 local function read(object,key)
@@ -105,14 +106,19 @@ local function bodyBox(char,root)
     local minX,minY,minZ=math.huge,math.huge,math.huge
     local maxX,maxY,maxZ=-math.huge,-math.huge,-math.huge
     local count=0
-    for _,part in ipairs(char:GetDescendants())do
-        if part:IsA("BasePart")then
+    if os.clock()>=state.nextBody or char~=state.bodyChar then
+        state.bodyChar=char state.nextBody=os.clock()+.25 state.bodyParts={}
+        for _,part in ipairs(char:GetDescendants())do if part:IsA("BasePart")then
             local node=part.Parent local excluded=false
             while node and node~=char do
                 if node:IsA("Tool")or node:IsA("Accessory")then excluded=true break end
                 node=node.Parent
             end
-            if not excluded then
+            if not excluded then table.insert(state.bodyParts,part)end
+        end end
+    end
+    for _,part in ipairs(state.bodyParts)do
+        if part:IsDescendantOf(char)then
                 local half=part.Size*.5 local cf=part.CFrame local pos=part.Position
                 local r,u,l=cf.RightVector,cf.UpVector,cf.LookVector
                 local x=math.abs(r.X)*half.X+math.abs(u.X)*half.Y+math.abs(l.X)*half.Z
@@ -120,7 +126,6 @@ local function bodyBox(char,root)
                 local z=math.abs(r.Z)*half.X+math.abs(u.Z)*half.Y+math.abs(l.Z)*half.Z
                 minX=math.min(minX,pos.X-x)minY=math.min(minY,pos.Y-y)minZ=math.min(minZ,pos.Z-z)
                 maxX=math.max(maxX,pos.X+x)maxY=math.max(maxY,pos.Y+y)maxZ=math.max(maxZ,pos.Z+z)count=count+1
-            end
         end
     end
     if count==0 then return root.Position,root.Size*.5 end
@@ -139,8 +144,8 @@ local function boxHit(position,velocity,half,duration)
     end
     return enter
 end
-local HORIZON=.75
-local TIMES={0,.04,.09,.17,.28,.42,.58,HORIZON}
+local HORIZON=1.05
+local TIMES={0,.025,.06,.11,.18,.28,.42,.60,.8,HORIZON}
 local function displacement(t,plan,own,speed,gravity,jumpVelocity)
     if not plan then return own*t end
     local desired=plan.direction*speed local initial=horizontal(own)
@@ -197,8 +202,14 @@ local function pathSafe(root,center,half,plan,params,speed,ttc)
     return true
 end
 local function stop(reason)
-    if state.command then log("FIM_ESQUIVA "..reason)end
+    local cmd=state.command
+    if cmd then
+        local root=cmd.root
+        local distance=root and root.Parent and horizontal(root.Position-cmd.startPosition).Magnitude or 0
+        log("FIM_ESQUIVA "..reason.." duracao="..fmt(os.clock()-cmd.started).." deslocamento="..fmt(distance))
+    end
     state.command=nil
+    if state.pendingJump then state.pendingJump.cancelled=true end
 end
 local function collect(now,root,team)
     local result={}
@@ -227,8 +238,11 @@ local function collect(now,root,team)
                 elseif color==team then state.ignoredOwn=state.ignoredOwn+1
                 elseif(team=="vermelho"and color=="azul")or(team=="azul"and color=="vermelho")then
                     if(part.Position-root.Position).Magnitude<=200 then
-                        table.insert(result,{part=part,id=record.id,color=color,position=part.Position,velocity=velocity,
-                            source=source,radius=math.max(part.Size.X,part.Size.Y,part.Size.Z)*.5})
+                        -- Margem de um frame e 25ms para a posicao local recebida/interpolada.
+                        -- Nao representa medicao do ping nem remove atraso de rede.
+                        local lead=math.clamp(state.frameInterval+.025,.035,.09)
+                        table.insert(result,{part=part,id=record.id,color=color,position=part.Position+velocity*lead,velocity=velocity,
+                            source=source,lead=lead,radius=math.max(part.Size.X,part.Size.Y,part.Size.Z)*.5})
                     end
                 end
             end
@@ -238,9 +252,9 @@ local function collect(now,root,team)
 end
 local function think()
     local now=os.clock()
-    if now-state.lastScan>=1 then scan()end
     local char=me.Character local root=char and char:FindFirstChild("HumanoidRootPart")
     local hum=char and char:FindFirstChildOfClass("Humanoid")
+    state.root=root
     local team=teamState()
     if team~=state.team then state.team=team log("TIME "..team)stop("troca de time")end
     if char~=state.character or hum~=state.humanoid then
@@ -287,9 +301,17 @@ local function think()
     local forward=flight.Unit local lateral=Vector3.new(-forward.Z,0,forward.X)
     local directions={lateral,-1*lateral,(lateral+forward*.65).Unit,(-1*lateral+forward*.65).Unit}
     local params=rayParams(char)local best,bestScore,bestHits,bestHitTime
-    local canJump=grounded and now-state.lastJump>.65 and jumpVelocity>1
+    -- Pulo imediato e preferido em toda nova esquiva, se houver chao/altura livre.
+    local jumpEnabled=true
+    local okJump,enabled=pcall(function()return hum:GetStateEnabled(Enum.HumanoidStateType.Jumping)end)
+    if okJump then jumpEnabled=enabled end
+    local canJump=grounded and now-state.lastJump>.3 and jumpVelocity>1 and jumpEnabled
+        and(not cmd or cmd.ball~=first.part or(cmd.jumpAttempts or 0)<2)
+    if cmd and cmd.ball==first.part and now<(cmd.planUntil or 0)then
+        state.message="Esquivando"return
+    end
     local function evaluate(direction,jump)
-        local plan={direction=direction,jump=jump,delay=jump and math.max(0,ttc-jumpVelocity/gravity)or 0}
+        local plan={direction=direction,jump=jump,delay=0}
         local safe=pathSafe(root,center,half,plan,params,speed,ttc)
         if not safe then return end
         local hits,earliest=0,HORIZON
@@ -301,29 +323,42 @@ local function think()
         local side=dot(direction,lateral)
         local need=math.max(0,math.max(half.X,half.Z)+first.radius+1.2+offset*(side>=0 and 1 or -1))
         local escape=math.abs(side)>.1 and need/(speed*math.abs(side))or 1
-        local score=hits*1000-earliest*100+escape*10+(jump and 2 or 0)
+        local score=hits*1000-earliest*100+escape*10+(jump and 0 or 30)
         if cmd and dot(cmd.direction,direction)>.9 then score=score-3 end
         if not bestScore or score<bestScore then best,bestScore,bestHits,bestHitTime=plan,score,hits,earliest end
+        return hits==0
     end
-    for _,direction in ipairs(directions)do evaluate(direction,false)if canJump then evaluate(direction,true)end end
-    if canJump then evaluate(ZERO,true)end
+    -- Testa primeiro o lado que requer menor deslocamento para sair da linha da bola.
+    if dot(first.position-center,lateral)>0 then
+        directions={-1*lateral,lateral,(-1*lateral+forward*.65).Unit,(lateral+forward*.65).Unit}
+    end
+    local foundSafe=false
+    if canJump then
+        for _,direction in ipairs(directions)do if evaluate(direction,true)then foundSafe=true break end end
+    end
+    if not foundSafe then
+        for _,direction in ipairs(directions)do if evaluate(direction,false)then foundSafe=true break end end
+    end
+    if not foundSafe and canJump then evaluate(ZERO,true)end
     if not best then
         stop("rotas bloqueadas")state.message="Rotas bloqueadas por parede/borda"
         if now-state.lastAction>.7 then state.lastAction=now state.blocked=state.blocked+1 log("SEM_ROTA "..first.id.." t="..fmt(ttc))end
         return
     end
-    if cmd and cmd.jump and not cmd.jumpDone and best.jump then
-        best.delay=math.max(0,math.min(best.delay,cmd.jumpAt-now))
-    end
     local fresh=not cmd or dot(cmd.direction,best.direction)<.8
     best.ball=first.part best.untilTime=now+math.clamp(ttc+.10,.16,.65)
-    best.jumpAt=now+best.delay best.jumpDone=false
+    best.jumpAt=now best.jumpDone=false best.planUntil=now+.065
+    best.root=root best.started=cmd and cmd.started or now
+    best.startPosition=cmd and cmd.startPosition or root.Position
+    best.motionChecked=cmd and cmd.motionChecked or false
+    best.jumpRequested=cmd and cmd.ball==first.part and cmd.jumpRequested or false
+    best.jumpAttempts=cmd and cmd.ball==first.part and cmd.jumpAttempts or 0
     state.command=best state.message=bestHits==0 and"Esquivando"or"Reagindo: margem curta"
     if fresh then
         state.dodges=state.dodges+1
         log("ESQUIVA "..first.id.." "..first.color.." t="..fmt(ttc).." dir="..vector(best.direction)
             .." pulo="..tostring(best.jump).." fonte="..first.source.." v="..vector(first.velocity)
-            .." riscos_previstos="..bestHits.." primeiro="..fmt(bestHitTime))
+            .." margem_posicao="..fmt(first.lead).." riscos_previstos="..bestHits.." primeiro="..fmt(bestHitTime))
     end
 end
 local function guarded(callback)
@@ -350,7 +385,7 @@ local function button(name,text,x,y,width,parent)
 end
 gui=ui("ScreenGui",{Name="CM_Dodgeball_Auto",ResetOnSpawn=false,DisplayOrder=930,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},me:WaitForChild("PlayerGui"))
 local panel=ui("Frame",{Position=UDim2.fromOffset(14,80),Size=UDim2.fromOffset(278,158),BackgroundColor3=Color3.fromRGB(17,19,24),BorderSizePixel=0},gui)corners(panel)
-local title=ui("TextLabel",{Text="DODGEBALL / AUTO V1",Position=UDim2.fromOffset(12,0),Size=UDim2.fromOffset(195,35),BackgroundTransparency=1,
+local title=ui("TextLabel",{Text="DODGEBALL / AUTO V2",Position=UDim2.fromOffset(12,0),Size=UDim2.fromOffset(195,35),BackgroundTransparency=1,
     TextColor3=Color3.fromRGB(225,229,237),Font=Enum.Font.GothamBold,TextSize=12,TextXAlignment=Enum.TextXAlignment.Left,Active=true},panel)
 local hide=button("Hide","−",211,3,27,panel)local close=button("Close","×",242,3,25,panel)
 status=ui("TextLabel",{Text="Aguardando...",Position=UDim2.fromOffset(12,40),Size=UDim2.fromOffset(254,66),BackgroundTransparency=1,
@@ -366,9 +401,12 @@ local function renderUI()
         .."\n"..tostring(state.message or"Aguardando rodada").."\nEsquivas: "..state.dodges.." | pulos: "..state.jumps.." | erros: "..state.errors
 end
 state.report=function()
-    return"CM DODGEBALL AUTO v1 | PlaceId="..tostring(game.PlaceId).."\nativo="..tostring(state.enabled).." time="..state.team
-        .." esquivas="..state.dodges.." pulos="..state.jumps.." rotas_bloqueadas="..state.blocked.." erros="..state.errors
+    return"CM DODGEBALL AUTO v2 | PlaceId="..tostring(game.PlaceId).."\nativo="..tostring(state.enabled).." time="..state.team
+        .." esquivas="..state.dodges.." pulos_confirmados="..state.jumps.." pedidos_pulo="..state.jumpRequests
+        .." pulos_sem_confirmacao="..state.jumpMissed.." rotas_bloqueadas="..state.blocked.." erros="..state.errors
         .."\nCorpo_meias_dimensoes="..vector(state.bodyHalf).." horizonte="..HORIZON
+        .."\nControle=PreSimulation por frame | intervalo_frame_ms="..fmt(state.frameInterval*1000)
+        .." calculo_max_ms="..fmt(state.planMsMax).." movimento_baixo="..state.stalled
         .."\nCinzas e mesma equipe ignoradas. TeamColor da bola nao indica atividade.\nBolas lineares; movimento/pulo normais. Previsao local aproximada, nao confirma esquiva no servidor.\n"
         ..table.concat(state.log,"\n")
 end
@@ -402,32 +440,75 @@ connect(UIS.InputChanged,function(input)
     panel.Position=UDim2.fromOffset(math.clamp(dragging.position.X.Offset+delta.X,0,math.max(0,view.X-278)),math.clamp(dragging.position.Y.Offset+delta.Y,0,math.max(0,view.Y-35)))
 end)
 connect(UIS.InputEnded,function(input)if dragging and input==dragging.input then dragging=nil end end)
-connect(Workspace.DescendantAdded,function(object)if object:IsA("BasePart")then enroll(object)end end)
+connect(Workspace.DescendantAdded,function(object)
+    if object:IsA("BasePart")then
+        enroll(object)
+        if me.Character and object:IsDescendantOf(me.Character)then state.nextBody=0 end
+    elseif object.Name=="BallScript"and object.Parent then enroll(object.Parent)end
+end)
 connect(RunService.Heartbeat,function()
     local now=os.clock()
-    if now-state.lastThink>=.035 then state.lastThink=now think()end
+    if now-state.lastScan>=1 then scan()end
     if now-state.lastUI>=.15 then state.lastUI=now renderUI()end
 end)
-local binding="CM_Dodgeball_Auto_"..tostring(me.UserId)
-RunService:BindToRenderStep(binding,Enum.RenderPriority.Input.Value+1,guarded(function()
+local function applyCommand()
     local command=state.command local hum=state.humanoid
     if not state.enabled or not command or not hum or hum.Health<=0 then return end
     if os.clock()>command.untilTime or teamState()~=state.team or held(command.ball)
         or not command.ball:IsDescendantOf(Workspace)or colorClass(command.ball.Color)~= (state.team=="vermelho"and"azul"or"vermelho")then stop("estado mudou")return end
     hum:Move(command.direction,false)
-    if command.jump and not command.jumpDone and os.clock()>=command.jumpAt then
-        command.jumpDone=true
-        if hum.FloorMaterial~=Enum.Material.Air and os.clock()-state.lastJump>.65 then
-            hum.Jump=true state.lastJump=os.clock()state.jumps=state.jumps+1 log("PULO")
+    local now=os.clock()local root=state.root
+    if not command.motionChecked and now-command.started>=.09 then
+        command.motionChecked=true
+        local distance=horizontal(root.Position-command.startPosition).Magnitude
+        local velocity=read(root,"AssemblyLinearVelocity")or ZERO
+        if distance<.15 and horizontal(velocity).Magnitude<2 then state.stalled=state.stalled+1 end
+        log("MOVIMENTO_90MS deslocamento="..fmt(distance).." velocidade="..vector(velocity))
+    end
+    if command.jump and not command.jumpRequested and hum.FloorMaterial~=Enum.Material.Air and now-state.lastJump>.3 then
+        command.jumpRequested=true command.jumpAttempts=(command.jumpAttempts or 0)+1
+        state.lastJump=now state.jumpRequests=state.jumpRequests+1
+        state.pendingJump={time=now,humanoid=hum,root=root,y=root.Position.Y}
+        hum.Jump=true
+        local ok,problem=pcall(function()hum:ChangeState(Enum.HumanoidStateType.Jumping)end)
+        log("PULO_PEDIDO imediato=true ChangeState="..tostring(ok)..(not ok and" "..tostring(problem):sub(1,90)or""))
+    end
+end
+local function updateJump()
+    local pending=state.pendingJump
+    if pending then
+        local hum,root=pending.humanoid,pending.root
+        if hum~=state.humanoid or root~=state.root or not root.Parent then state.pendingJump=nil return end
+        local now=os.clock()
+        local velocity=read(root,"AssemblyLinearVelocity")or ZERO
+        if velocity.Y>5 and root.Position.Y-pending.y>.03 then
+            state.jumps=state.jumps+1 state.pendingJump=nil
+            log("PULO_CONFIRMADO apos_ms="..fmt((now-pending.time)*1000).." velocidadeY="..fmt(velocity.Y))
+        elseif now-pending.time>.18 then
+            state.jumpMissed=state.jumpMissed+1 state.pendingJump=nil
+            if state.command then state.command.jumpRequested=false end
+            log("PULO_SEM_CONFIRMACAO estado="..tostring(hum:GetState()).." velocidadeY="..fmt(velocity.Y))
+        elseif state.enabled and state.command and not pending.cancelled and now-pending.time<.14
+            and hum.FloorMaterial~=Enum.Material.Air then
+            hum.Jump=true
         end
     end
-end))
+end
+connect(RunService.PreSimulation,function(dt)
+    local now=os.clock()
+    if state.lastControl then state.frameInterval=math.clamp(now-state.lastControl,.005,.1)
+    elseif type(dt)=="number"then state.frameInterval=math.clamp(dt,.005,.1)end
+    state.lastControl=now
+    think()applyCommand()updateJump()
+    state.planMsMax=math.max(state.planMsMax,(os.clock()-now)*1000)
+end)
 state.close=function()
     if not state.alive then return end
-    state.alive=false state.enabled=false state.command=nil RunService:UnbindFromRenderStep(binding)
+    state.alive=false state.enabled=false state.command=nil state.pendingJump=nil
     for _,connection in ipairs(state.connections)do connection:Disconnect()end
     gui:Destroy()if env[KEY]==state then env[KEY]=nil end
 end
 connect(close.Activated,state.close)connect(gui.Destroying,state.close)
 log("CARREGADO desligado; toque Ativar")renderUI()
-print("[CM DODGEBALL AUTO v1] carregado | toque Ativar | somente cor adversaria | sem alteracao de inventario")
+scan()
+print("[CM DODGEBALL AUTO v2] carregado | por frame antes da fisica | pulo imediato | toque Ativar")
