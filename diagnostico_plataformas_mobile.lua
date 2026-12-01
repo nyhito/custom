@@ -1,5 +1,6 @@
--- CM PLATAFORMAS DIAG v2: observa OnClientEvent e compara com o aviso da cor.
--- Nao envia eventos, nao substitui callbacks e nao preve dados ausentes do cliente.
+-- CM PLATAFORMAS DIAG v3: OnClientEvent + OnClientInvoke de Events.RemoteFunction.
+-- Encaminha o callback original, sem chamadas artificiais; tenta restaurar ao encerrar.
+-- Pode iniciar antes do mapa. Dados ausentes do cliente nao sao previstos.
 local Players=game:GetService("Players")
 local Workspace=game:GetService("Workspace")
 local RS=game:GetService("ReplicatedStorage")
@@ -13,14 +14,17 @@ if type(getgenv)=="function"then
     local ok,value=pcall(getgenv)
     if ok and type(value)=="table"then env=value end
 end
-local KEY="__CM_PLATFORM_DIAG_V2"
-local LEGACY_KEY="__CM_PLATFORM_DIAG_V1" -- Somente para encerrar a versao antiga ao atualizar.
-for _,key in ipairs({KEY,LEGACY_KEY})do
+local KEY="__CM_PLATFORM_DIAG_V3"
+-- Referencias antigas somente para encerrar as coletas anteriores ao atualizar.
+for _,key in ipairs({KEY,"__CM_PLATFORM_DIAG_V2","__CM_PLATFORM_DIAG_V1"})do
     local previous=env[key]
     if type(previous)=="table"and type(previous.close)=="function"then pcall(previous.close)end
 end
-local state={version=2,alive=true,picking=false,parts={},connections={},duration=45,report=nil,errors=0}
+local state={version=3,alive=true,picking=false,parts={},connections={},duration=90,report=nil,errors=0}
 env[KEY]=state
+local REGISTRY_KEY="__CM_PLATFORM_DIAG_RF_RECORDS"
+local rfRegistry=env[REGISTRY_KEY]
+if type(rfRegistry)~="table"then rfRegistry=setmetatable({},{__mode="k"})env[REGISTRY_KEY]=rfRegistry end
 local status,capture,gui,popup
 local refresh=function()end
 local function normalize(value)
@@ -338,6 +342,133 @@ local function payloadInfo(args,session)
     return {colors=found,colorNames=colors,description=table.concat(items," "):sub(1,900),
         locations=table.concat(locations," "):sub(1,650),limited=limited,hasRGB=hasRGB,indices=indices}
 end
+local function recordPacket(session,info,args,kind)
+    if state.session~=session or not session.active then return end
+    local now=os.clock()
+    info.received=info.received+1 session.received=session.received+1
+    if kind=="RF_ENTRADA"then session.rfCalls=session.rfCalls+1 end
+    if now-info.window>=1 then info.window=now info.windowCount=0 end
+    info.windowCount=info.windowCount+1
+    if info.windowCount>30 then info.sampledOut=info.sampledOut+1 session.remoteSampledOut=session.remoteSampledOut+1 return end
+    local result=payloadInfo(args,session)
+    info.parsed=info.parsed+1
+    if result.limited then session.payloadLimited=session.payloadLimited+1 end
+    local candidate=#result.colorNames>0 or result.hasRGB or #result.indices>0 and(relevant(info.name)or info.parsed<=4)
+    if candidate then
+        info.candidates=info.candidates+1
+        local item={time=now,source=info.name,kind=kind,colors=result.colors,colorNames=result.colorNames,
+            description=result.description,locations=result.locations,limited=result.limited,indices=result.indices}
+        if #session.remoteCandidates<180 then table.insert(session.remoteCandidates,item)
+        else session.remoteCandidateOmitted=session.remoteCandidateOmitted+1 end
+        event(kind=="RF_ENTRADA"and"RF_SINAL"or"REMOTE_SINAL",info.name.." cores="..table.concat(result.colorNames,",")
+            .." indices="..table.concat(result.indices,",").." campos="..result.locations.." "..result.description)
+    elseif kind=="RF_ENTRADA"and session.rfGeneric<40 then
+        session.rfGeneric=session.rfGeneric+1 event("RF_RECEBIDO",info.name.." "..result.description)
+    elseif kind~="RF_ENTRADA"and info.parsed<=2 and session.genericPackets<32 then
+        session.genericPackets=session.genericPackets+1 event("REMOTE_TIPOS",info.name.." "..result.description)
+    end
+end
+local function readCallback(object)
+    if type(getcallbackvalue)=="function"then
+        local ok,value=pcall(getcallbackvalue,object,"OnClientInvoke")
+        if ok then return true,value,getcallbackvalue,"getcallbackvalue"end
+    end
+    local function direct(instance)return instance.OnClientInvoke end
+    local ok,value=pcall(direct,object)
+    if ok then return true,value,direct,"leitura-direta"end
+    return false,nil,nil,"callback nao legivel; getcallbackvalue ausente/indisponivel"
+end
+local function observeRemoteFunction(session)
+    local bindings={}
+    local lastCheck=-math.huge
+    local info={name="ReplicatedStorage.Events.RemoteFunction",received=0,parsed=0,candidates=0,
+        sampledOut=0,window=-math.huge,windowCount=0}
+    session.rfInfo=info session.rfStatus="Aguardando RemoteFunction"
+    local function status(text)
+        if text==session.rfStatus then return end
+        session.rfStatus=text event("RF_STATUS",text)
+        print("[CM PLAT DIAG v3] RF: "..text)
+    end
+    local function restore(object,record)
+        record.listener=nil
+        local ok,current=pcall(record.reader,object,"OnClientInvoke")
+        if not ok then session.rfRestoreErrors=session.rfRestoreErrors+1 return end
+        if current~=record.wrapper then
+            session.rfChanged=session.rfChanged+1
+            if rfRegistry[object]==record then rfRegistry[object]=nil end
+            return
+        end
+        local written=pcall(function()object.OnClientInvoke=record.original end)
+        if not written then session.rfRestoreErrors=session.rfRestoreErrors+1 return end
+        local verified,value=pcall(record.reader,object,"OnClientInvoke")
+        if verified and value==record.original then
+            session.rfRestored=session.rfRestored+1
+            if rfRegistry[object]==record then rfRegistry[object]=nil end
+        else session.rfRestoreErrors=session.rfRestoreErrors+1 end
+    end
+    session.rfStop=function()
+        session.rfLastStatus=session.rfStatus
+        for object,record in pairs(bindings)do restore(object,record)end
+        bindings={}session.rfStatus="Coleta encerrada"
+    end
+    session.rfPoll=function(force)
+        if not session.active then return end
+        local now=os.clock()
+        if not force and now-lastCheck<.25 then return end
+        lastCheck=now
+        local events=RS:FindFirstChild("Events")
+        local object=events and events:FindFirstChild("RemoteFunction")
+        if object and not object:IsA("RemoteFunction")then object=nil end
+        local removed={}
+        for instance in pairs(bindings)do if instance~=object then table.insert(removed,instance)end end
+        for _,instance in ipairs(removed)do restore(instance,bindings[instance])bindings[instance]=nil end
+        if not object then status("Aguardando ReplicatedStorage.Events.RemoteFunction")return end
+        local ok,current,reader,method=readCallback(object)
+        if not ok then status("Indisponivel: "..method)return end
+        local active=bindings[object]
+        if active and current==active.wrapper and active.listener then return end
+        if active then active.listener=nil bindings[object]=nil session.rfReplaced=session.rfReplaced+1 end
+        if type(current)~="function"then status("Aguardando callback original; nada foi substituido")return end
+        local record=rfRegistry[object]
+        if record and current==record.wrapper then
+            -- Reuse a previously neutralized wrapper if restoring it had failed.
+            record.reader=reader
+        else
+            record={original=current,reader=reader,listener=nil}
+            record.wrapper=function(...)
+                local listener=record.listener
+                if listener then pcall(listener,table.pack(...))end
+                -- Direct forwarding preserves nil arguments, multiple returns, errors and yielding.
+                return record.original(...)
+            end
+        end
+        local stable,value=pcall(reader,object,"OnClientInvoke")
+        if not stable or value~=current then status("Callback mudou durante a leitura; nova tentativa pendente")return end
+        record.listener=function(args)
+            local recorded,problem=pcall(recordPacket,session,info,args,"RF_ENTRADA")
+            if not recorded then
+                session.errors=session.errors+1 state.errors=state.errors+1
+                session.lastError=tostring(problem):sub(1,140)
+            end
+        end
+        local written=pcall(function()object.OnClientInvoke=record.wrapper end)
+        if not written then record.listener=nil status("Indisponivel: atribuicao do callback recusada")return end
+        bindings[object]=record rfRegistry[object]=record session.rfInstalled=session.rfInstalled+1
+        local verified,observed=pcall(reader,object,"OnClientInvoke")
+        if not verified or observed~=record.wrapper then
+            record.listener=nil status("Instalacao nao confirmada; coleta RF desativada")return
+        end
+        session.rfGetter=method
+        local source="NA"
+        if debug and type(debug.info)=="function"then
+            local inspected,value=pcall(debug.info,record.original,"s")
+            if inspected and type(value)=="string"then source=value:sub(1,160)end
+        end
+        event("RF_ORIGINAL","leitor="..method.." origem="..source)
+        status("Ativa: argumentos observados antes do callback original")
+    end
+    session.rfPoll(true)
+end
 local function observeRemotes(session,roots)
     local seen={}
     local function watch(object)
@@ -353,7 +484,8 @@ local function observeRemotes(session,roots)
         end
         if callbackObject then
             session.remoteFunctions=session.remoteFunctions+1
-            if session.remoteFunctions<=12 then table.insert(session.initial,"RemoteFunction NAO OBSERVADA "..name)end
+            if session.remoteFunctions<=12 then table.insert(session.initial,"RemoteFunction encontrada "..name)end
+            if session.rfPoll then session.rfPoll(true)end
             return
         end
         if #session.remotes>=200 then session.remoteLimit=session.remoteLimit+1 return end
@@ -362,34 +494,19 @@ local function observeRemotes(session,roots)
         local info={name=name,received=0,parsed=0,candidates=0,sampledOut=0,window=-math.huge,windowCount=0}
         table.insert(session.remotes,info)
         connect(inbound,function(...)
-            if state.session~=session then return end
-            local now=os.clock()
-            info.received=info.received+1 session.received=session.received+1
-            if now-info.window>=1 then info.window=now info.windowCount=0 end
-            info.windowCount=info.windowCount+1
-            if info.windowCount>30 then info.sampledOut=info.sampledOut+1 session.remoteSampledOut=session.remoteSampledOut+1 return end
-            local result=payloadInfo(table.pack(...),session)
-            info.parsed=info.parsed+1
-            if result.limited then session.payloadLimited=session.payloadLimited+1 end
-            local candidate=#result.colorNames>0 or result.hasRGB or #result.indices>0 and(relevant(name)or info.parsed<=4)
-            if candidate then
-                info.candidates=info.candidates+1
-                local item={time=now,source=name,colors=result.colors,colorNames=result.colorNames,
-                    description=result.description,locations=result.locations,limited=result.limited,indices=result.indices}
-                if #session.remoteCandidates<180 then
-                    table.insert(session.remoteCandidates,item)
-                else session.remoteCandidateOmitted=session.remoteCandidateOmitted+1 end
-                event("REMOTE_SINAL",name.." cores="..table.concat(result.colorNames,",")
-                    .." indices="..table.concat(result.indices,",").." campos="..result.locations.." "..result.description)
-            elseif info.parsed<=2 and session.genericPackets<32 then
-                session.genericPackets=session.genericPackets+1 event("REMOTE_TIPOS",name.." "..result.description)
-            end
+            recordPacket(session,info,table.pack(...),"EVENTO")
         end,session.connections)
     end
     for _,root in ipairs(roots)do
         for _,object in ipairs(root:GetDescendants())do watch(object)end
         connect(root.DescendantAdded,watch,session.connections)
     end
+    connect(Workspace.DescendantAdded,function(object)
+        if object:IsA("RemoteEvent")or object:IsA("UnreliableRemoteEvent")or object:IsA("RemoteFunction")then
+            local map=Workspace:FindFirstChild("Map")
+            if map and object:IsDescendantOf(map)then watch(object)end
+        end
+    end,session.connections)
 end
 local function comparisonLines(session)
     local lines={"-- COMPARACAO DE CORES RECEBIDAS E AVISOS --",
@@ -416,6 +533,7 @@ local function comparisonLines(session)
             local classification=math.abs(delta)<=.05 and"QUASE_SIMULTANEO"
                 or delta<=(cue.pollWindow+.05)and"JANELA_SONDAGEM"or"CANDIDATO_ANTERIOR"
             table.insert(lines,"  "..classification.." delta="..fmt(delta).."s "..packet.source
+                .." origem="..tostring(packet.kind)
                 .." cores="..table.concat(packet.colorNames,",")..(#packet.colorNames>1 and" [VARIAS_CORES]"or"")
                 .." campos="..packet.locations..(packet.limited and" [PAYLOAD_LIMITADO]"or""))
         end
@@ -440,20 +558,27 @@ local finish
 local function start()
     if state.session then finish("interrompido")return end
     autoFloor()
-    if not state.picked or not state.picked.Parent then status.Text="Selecione um piso primeiro."return end
+    if not state.picked or not state.picked.Parent then state.picked=nil state.parts={}end
     state.picking=false
     local session={start=os.clock(),serverStart=serverTime(),events={},initial={},connections={},lastEvent={},
         omitted=0,throttled=0,errors=0,textCount=0,stateCount=0,cues=0,watched={},texts={},partCount=0,lastPoll=0,
         remotes={},remoteCandidates={},cueEntries={},palette={},received=0,remoteExcluded=0,remoteFunctions=0,
         remoteLimit=0,remoteUnavailable=0,remoteSampledOut=0,payloadLimited=0,remoteCandidateOmitted=0,genericPackets=0,
-        bootstrapping=true}
+        bootstrapping=true,active=true,seenParts={},rfCalls=0,rfGeneric=0,rfInstalled=0,rfRestored=0,
+        rfChanged=0,rfReplaced=0,rfRestoreErrors=0,rfGetter="NA",partOmitted=0}
     state.session=session session.deadline=session.start+state.duration
+    -- Known RGB values from the user's captured map, available even before map replication.
+    for _,entry in ipairs({{"marrom",160,132,79},{"rosa",255,152,220},{"branco",202,203,209},
+        {"roxo",140,91,159},{"amarelo",253,234,141},{"azul",123,176,255},{"verde",138,171,133}})do
+        table.insert(session.palette,{color=entry[1],rgb=Color3.fromRGB(entry[2],entry[3],entry[4])})
+    end
     for _,part in ipairs(state.parts)do
         local color=COLOR_WORDS[normalize(part.Name)]
-        if color then table.insert(session.palette,{color=color,rgb=part.Color})end
+        if color then for _,entry in ipairs(session.palette)do if entry.color==color then entry.rgb=part.Color end end end
     end
+    observeRemoteFunction(session)
     local roots={RS,playerGui}
-    local mapRoot=Workspace:FindFirstChild("Map")or state.picked.Parent
+    local mapRoot=Workspace:FindFirstChild("Map")or(state.picked and state.picked.Parent)
     if mapRoot and mapRoot~=Workspace then table.insert(roots,mapRoot)end
     observeRemotes(session,roots)
     local function watchAttributes(object)
@@ -467,7 +592,9 @@ local function start()
         end,session.connections)
     end
     local function watchPart(part,index)
-        if not part.Parent then return end
+        if session.seenParts[part]or not part.Parent then return end
+        if session.partCount>=24 then session.partOmitted=session.partOmitted+1 return end
+        session.seenParts[part]=true index=session.partCount+1
         session.partCount=session.partCount+1
         table.insert(session.initial,partInfo(part,index))
         watchAttributes(part)
@@ -479,7 +606,7 @@ local function start()
     end
     for index,part in ipairs(state.parts)do watchPart(part,index)end
     local scope={}
-    local ancestor=state.picked.Parent
+    local ancestor=state.picked and state.picked.Parent
     for _=1,7 do
         if not ancestor then break end
         if not scope[ancestor]then scope[ancestor]=true watchAttributes(ancestor)end
@@ -503,10 +630,33 @@ local function start()
     end
     for _,object in ipairs(RS:GetDescendants())do watchState(object)end
     -- The selected map's ancestor chain is searched without observing player inventory or chat.
-    local map=state.picked.Parent
+    local map=state.picked and state.picked.Parent
     if map and map~=Workspace then for _,object in ipairs(map:GetDescendants())do watchState(object)end end
     connect(RS.DescendantAdded,watchState,session.connections)
     if map and map~=Workspace then connect(map.DescendantAdded,watchState,session.connections)end
+    local attachedMaps={}
+    if map then attachedMaps[map]=true end
+    local nextFloorScan=-math.huge
+    session.refreshFloor=function()
+        if os.clock()<nextFloorScan then return end
+        nextFloorScan=os.clock()+.5
+        if not autoFloor()then return end
+        for _,part in ipairs(state.parts)do watchPart(part)end
+        local current=state.picked.Parent
+        if current and not attachedMaps[current]then
+            attachedMaps[current]=true
+            local parent=current
+            for _=1,7 do
+                if not parent then break end
+                if not scope[parent]then scope[parent]=true watchAttributes(parent)end
+                if parent==Workspace then break end
+                parent=parent.Parent
+            end
+            for _,object in ipairs(current:GetDescendants())do watchState(object)end
+            connect(current.DescendantAdded,watchState,session.connections)
+            event("MAPA_IDENTIFICADO",path(current).." partes="..session.partCount)
+        end
+    end
     local function inspectText(object,source)
         local record=session.texts[object]
         if not record then return end
@@ -553,29 +703,38 @@ local function start()
         end
     end
     session.bootstrapping=false
+    session.refreshFloor()
     event("INICIO","coleta de leitura local")
     capture.Text="Parar coleta"status.Text="Gravando eventos recebidos. Espere algumas cores."
     print("[CM PLAT DIAG] gravando "..state.duration.."s | partes="..session.partCount)
 end
 local function report(session,reason)
-    local lines={"CM PLATAFORMAS DIAG v2 | PlaceId="..tostring(game.PlaceId).." GameId="..tostring(game.GameId),
+    local lines={"CM PLATAFORMAS DIAG v3 | PlaceId="..tostring(game.PlaceId).." GameId="..tostring(game.GameId),
         "Inicio_srv="..fmt(session.serverStart).." fim_srv="..fmt(serverTime()).." duracao="..fmt(os.clock()-session.start).."s fim="..reason,
         "Piso_selecionado="..path(state.picked).." partes="..session.partCount.." candidatos_excedentes="..tostring(state.selectionOmitted or 0),
         "Textos_observados="..session.textCount.." objetos_estado="..session.stateCount.." anuncios_candidatos="..session.cues,
         "Eventos="..#session.events.." omitidos="..session.omitted.." atualizacoes_agrupadas="..session.throttled.." erros="..session.errors,
         "Remotes_observados="..#session.remotes.." pacotes_recebidos="..session.received.." sinais_candidatos="..#session.remoteCandidates,
-        "Excluidos="..session.remoteExcluded.." RemoteFunctions_nao_observadas="..session.remoteFunctions
+        "RF_status="..tostring(session.rfLastStatus or session.rfStatus).." leitor="..session.rfGetter,
+        "RF_invocacoes="..session.rfCalls.." instalacoes="..session.rfInstalled.." restauracoes="..session.rfRestored
+            .." callback_ja_alterado="..session.rfChanged.." reconfiguracoes="..session.rfReplaced.." erros_restauracao="..session.rfRestoreErrors,
+        "Excluidos="..session.remoteExcluded.." RemoteFunctions_encontradas="..session.remoteFunctions
             .." indisponiveis="..session.remoteUnavailable.." limite_remotes="..session.remoteLimit,
         "Pacotes_fora_limite_taxa="..session.remoteSampledOut.." payloads_limitados="..session.payloadLimited
             .." candidatos_omitidos="..session.remoteCandidateOmitted.." avisos_fora_da_comparacao="..(session.cueOmitted or 0),
         "Leitura do cliente; sinais e sondagens nao revelam o instante da decisao no servidor.",
         "Uma cor em atributo/Value antes do aviso e uma pista, nao prova que seja a proxima cor.",
         "Ausencia de sinal nao prova ausencia de dados: ha limites de escopo, amostragem e objetos.",
-        "OnClientEvent e passivo. Nao envia remotes, nao troca OnClientInvoke e nao altera retornos/callbacks do jogo.",
+        "OnClientEvent e passivo. Events.RemoteFunction.OnClientInvoke recebe wrapper temporario se o original for legivel.",
+        "O wrapper muda a identidade do callback e acrescenta trabalho local; encaminha argumentos/retornos/erros ao original.",
+        "Nao envia remotes nem faz invocacoes artificiais. Retornos nao sao inspecionados.",
+        "RF_invocacoes=0 ou RF indisponivel nao prova ausencia de informacao. Trocas de callback sao verificadas a cada 250ms.",
+        "Ao encerrar, restaura somente se o callback ainda for o wrapper do diagnostico; erros ficam nos contadores.",
         "Horarios medem execucao de callbacks no cliente; nao demonstram ordem dos pacotes ou decisao no servidor.",
         "Visibilidade logica da GUI nao mede o instante do primeiro pixel renderizado.",
         "Exclui caminhos de chat/voz/pagamentos/autenticacao. Strings dos pacotes sao omitidas, exceto nomes de cores.",
-        "Escopo de eventos: ReplicatedStorage, PlayerGui e mapa. Max 200 remotes, 30 leituras/s por remoto e 180 candidatos.",
+        "Escopo: ReplicatedStorage, PlayerGui e mapa; RF instrumentada somente em ReplicatedStorage.Events.RemoteFunction.",
+        "Max 200 eventos, 30 leituras/s por fonte e 180 candidatos. RGB sem mapa usa a paleta do relatorio anterior.",
         "Nao move personagem nem altera pisos. Sem dados locais antes do aviso, nao ha previsao demonstrada.",
         "Partes proximas sao candidatas por geometria; podem incluir decoracao. RGB pode diferir de textura.",
         "-- ESTADO INICIAL --"}
@@ -587,6 +746,8 @@ local function report(session,reason)
         if omitted>0 then table.insert(lines,"["..omitted.." registros omitidos por limite desta secao]")end
     end
     appendBounded(comparisonLines(session),9000)
+    table.insert(lines,"RF alvo "..session.rfInfo.name.." recebidos="..session.rfInfo.received.." lidos="..session.rfInfo.parsed
+        .." candidatos="..session.rfInfo.candidates.." limite_taxa="..session.rfInfo.sampledOut)
     table.insert(lines,"-- ESTADO INICIAL (CONTINUACAO) --")
     appendBounded(session.initial,8000)
     table.insert(lines,"-- LINHA DO TEMPO --")
@@ -599,6 +760,8 @@ end
 finish=function(reason)
     local session=state.session
     if not session then return end
+    session.active=false
+    if session.rfStop then session.rfStop()end
     state.report=report(session,reason)
     state.session=nil disconnect(session.connections)
     capture.Text="Gravar "..state.duration.." s"
@@ -629,16 +792,16 @@ local function button(name,text,x,y,w,parent)
         TextSize=12,TextColor3=Color3.fromRGB(235,237,242),AutoButtonColor=true},parent or panel)
     rounded(object,8)return object
 end
-local title=label("PISOS / DIAG V2",14,0,200,36)title.Active=true title.Font=Enum.Font.GothamBold
+local title=label("PISOS / DIAG V3 · RF",14,0,200,36)title.Active=true title.Font=Enum.Font.GothamBold
 local hide=button("Hide","−",224,4,26)
 local close=button("Close","×",256,4,26)
 local choose=button("SelectFloor","1. Selecionar piso",14,43,266)
-status=label("Entre no minigame e grave antes de anunciar a cor. Piso automatico quando disponivel.",14,83,266,46)
+status=label("Pode gravar antes de carregar o mapa. V3 observa Events.RemoteFunction se o Delta permitir.",14,83,266,46)
 local lengthLabel=label("Duracao (s)",14,136,135,28)
-local lengthBox=ui("TextBox",{Name="Duration",Text="45",Position=UDim2.fromOffset(222,136),Size=UDim2.fromOffset(58,28),
+local lengthBox=ui("TextBox",{Name="Duration",Text="90",Position=UDim2.fromOffset(222,136),Size=UDim2.fromOffset(58,28),
     ClearTextOnFocus=false,BackgroundColor3=Color3.fromRGB(29,31,38),BorderSizePixel=0,Font=Enum.Font.Gotham,
     TextSize=12,TextColor3=Color3.fromRGB(230,233,241)},panel)rounded(lengthBox,7)
-capture=button("Capture","Gravar 45 s",14,181,128)
+capture=button("Capture","Gravar 90 s",14,181,128)
 local reportButton=button("Report","Relatorio",152,181,128)
 local mini=button("Mini","PISOS / DIAG",14,90,118,gui)mini.Visible=false
 refresh=function()choose.Text=state.picking and"Toque em um hexagono..."or"1. Selecionar piso"end
@@ -681,7 +844,7 @@ end)
 connect(lengthBox.FocusLost,function()
     if state.session then lengthBox.Text=tostring(state.duration)return end
     local value=tonumber(lengthBox.Text)
-    if value and value==value then state.duration=math.floor(math.clamp(value,10,90))end
+    if value and value==value then state.duration=math.floor(math.clamp(value,10,180))end
     lengthBox.Text=tostring(state.duration)capture.Text="Gravar "..state.duration.." s"
 end)
 connect(capture.Activated,start)
@@ -706,9 +869,11 @@ connect(RunService.Heartbeat,function()
     local session=state.session
     if not session then return end
     if os.clock()>=session.deadline then finish("tempo encerrado")return end
+    if session.rfPoll then session.rfPoll()end
+    if session.refreshFloor then session.refreshFloor()end
     if session.poll then session.poll()end
-    status.Text="Gravando: "..math.ceil(session.deadline-os.clock()).."s | pacotes="..session.received
-        .."\nAvisos="..session.cues.." | candidatos="..#session.remoteCandidates
+    status.Text="Gravando "..math.ceil(session.deadline-os.clock()).."s | RF="..session.rfCalls.." | avisos="..session.cues
+        .."\n"..tostring(session.rfStatus)
 end)
 state.close=function()
     if not state.alive then return end
@@ -719,4 +884,4 @@ end
 connect(close.Activated,state.close)
 connect(gui.Destroying,state.close)
 autoFloor()refresh()
-print("[CM PLAT DIAG v2] carregado | grave antes do aviso; aguarde cores diferentes e copie o relatorio")
+print("[CM PLAT DIAG v3] carregado | RF + eventos | pode iniciar antes do mapa")
