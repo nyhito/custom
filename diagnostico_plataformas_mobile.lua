@@ -1,4 +1,4 @@
--- CM EMPURRAR DIAG v1 | Custom Minigames | observacao, sem auto empurrar.
+-- CM EMPURRAR DIAG v2 | Custom Minigames | observacao, sem auto empurrar.
 -- Nao ativa/equipa itens, nao envia remotes e nao modifica movimento/cooldowns.
 local Players=game:GetService("Players")
 local Workspace=game:GetService("Workspace")
@@ -10,7 +10,8 @@ if not me then return end
 local playerGui=me:WaitForChild("PlayerGui")
 local env=_G
 if type(getgenv)=="function"then local ok,value=pcall(getgenv)if ok and type(value)=="table"then env=value end end
-local KEY="__CM_PUSH_DIAG_V1"
+local KEY="__CM_PUSH_DIAG_V2"
+local prior=env.__CM_PUSH_DIAG_V1 if type(prior)=="table"and type(prior.close)=="function"then pcall(prior.close)end
 local old=env[KEY]if type(old)=="table"and type(old.close)=="function"then pcall(old.close)end
 local state={alive=true,connections={},duration=45,selected=nil,tools={},errors=0,report=nil,lastInput=nil}
 env[KEY]=state
@@ -192,36 +193,12 @@ local function observeRemote(object,method,args,direction,caller)
     for i=1,math.min(args.n or #args,8)do table.insert(parts,"a"..i.."="..describe(args[i]))end
     log("REMOTE_"..direction,record.name.." "..method.." "..table.concat(parts," ").." caller="..path(caller),true)
 end
--- Ponte de observacao unica. Sempre retorna a chamada original com argumentos/retornos intactos.
--- Depois de fechar fica sem listener (pass-through), sem sobrescrever hooks instalados por terceiros.
-local HOOK_KEY="__CM_PUSH_PASSIVE_NAMECALL_V1"
-local bridge=env[HOOK_KEY]
-if type(bridge)~="table"then bridge={installed=false}env[HOOK_KEY]=bridge end
-if not bridge.installed then
-    if type(hookmetamethod)=="function"and type(getnamecallmethod)=="function"then
-        local original
-        local ok,result=pcall(function()
-            return hookmetamethod(game,"__namecall",function(object,...)
-                local method=getnamecallmethod()
-                if bridge.listener and not bridge.busy and(method=="FireServer"or method=="InvokeServer")then
-                    bridge.busy=true
-                    pcall(bridge.listener,object,method,table.pack(...))
-                    bridge.busy=false
-                end
-                return original(object,...)
-            end)
-        end)
-        if ok and type(result)=="function"then original=result bridge.installed=true
-        else bridge.problem=tostring(result):sub(1,140)end
-    else bridge.problem="hookmetamethod/getnamecallmethod indisponiveis"end
-end
-state.remoteObserver=bridge.installed and"ativo (encaminha original)"or"indisponivel: "..tostring(bridge.problem)
-local listener=guarded(function(object,method,args)
-    local caller
-    if type(getcallingscript)=="function"then local ok,value=pcall(getcallingscript)if ok then caller=value end end
-    observeRemote(object,method,args,"SAIDA",caller)
-end)
-bridge.listener=listener
+-- Desliga a coleta global anterior. Esta versao nao instala ou substitui hooks.
+local previousBridge=env.__CM_PUSH_PASSIVE_NAMECALL_V1
+if type(previousBridge)=="table"then previousBridge.listener=nil end
+local bridge={installed=false}
+local listener=nil
+state.remoteObserver="desativado; esta versao usa apenas eventos locais/passivos"
 local function onActivation(tool)
     local s=state.session if not s or tool~=state.selected then return end
     local now=os.clock()s.activations=s.activations+1
@@ -426,7 +403,7 @@ local function sample(s)
     s.nearest=#near>0 and near[1].distance or nil
 end
 local function report(s,reason)
-    local lines={"CM EMPURRAR DIAG v1 | PlaceId="..tostring(game.PlaceId).." GameId="..tostring(game.GameId),
+    local lines={"CM EMPURRAR DIAG v2 | PlaceId="..tostring(game.PlaceId).." GameId="..tostring(game.GameId),
         "Inicio_srv="..fmt(s.serverStart,3).." duracao="..fmt(os.clock()-s.start,3).."s fim="..reason,
         "Item="..tostring(s.selectionName).." ativacoes="..s.activations.." animacoes="..s.animations.." amostras="..s.samples,
         "Envios_observados="..s.outgoing.." entradas_observadas="..s.incoming.." fontes="..s.remoteCount.." eventos_omitidos="..s.omitted
@@ -435,10 +412,10 @@ local function report(s,reason)
         "Intervalos_ativacao: "..gapSummary(s.activationGaps),"Janelas_Enabled_false_true: "..gapSummary(s.enabledWindows),
         "Observador_saida="..state.remoteObserver,
         "LEITURA: nao ativa/equipa itens, nao envia chamadas artificiais e nao altera movimento/cooldown.",
-        "Saida: ponte __namecall apenas encaminha argumentos e retornos originais. Ao fechar, listener sai; ponte fica pass-through.",
+        "Sem captura global de saida. Nao instala hooks; a ponte anterior fica sem listener.",
         "Escopo: item equipado selecionado e remotes relacionados a empurrar. Nao observa chat/voz/pagamentos/autenticacao.",
         "Remoto compartilhado tambem e lido em janela curta de toque/ativacao; pode incluir trafego nao relacionado.",
-        "Chamadas via ponto ou mecanismo nao suportado podem nao ser capturadas. Zero envios nao prova ausencia de envio.",
+        "Envios nao sao observados nesta versao; zero nessa coluna nao significa ausencia de envio.",
         "Activated e envio indicam tentativas, nao acertos. Intervalos nao confirmam cooldown aceito no servidor.",
         "Movimento, animacao e marcas manuais sao pistas. Outro jogador/evento pode causar o impulso.",
         "Distancias sao entre centros das raizes; angulo horizontal 0=frente e 180=atras. Alcance real ainda desconhecido.",
@@ -468,7 +445,7 @@ finish=function(reason)
     for _,r in pairs(s.toolRecords)do disconnect(r.connections)end
     for _,r in pairs(s.actorRecords)do disconnect(r.connections)end
     captureButton.Text="Gravar "..state.duration.." s"status.Text="Pronto. Abra Relatorio e copie. Erros="..s.errors
-    print("[CM EMPURRAR DIAG v1] coleta pronta | ativacoes="..s.activations.." envios="..s.outgoing.." erros="..s.errors)
+    print("[CM EMPURRAR DIAG v2] coleta pronta | ativacoes="..s.activations.." envios="..s.outgoing.." erros="..s.errors)
 end
 local function ui(class,properties,parent)
     local object=Instance.new(class)for key,value in pairs(properties)do object[key]=value end object.Parent=parent return object
@@ -484,7 +461,7 @@ local function button(name,text,x,y,w,parent)
     local b=ui("TextButton",{Name=name,Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,30),BorderSizePixel=0,Font=Enum.Font.Gotham,TextSize=12,
         BackgroundColor3=Color3.fromRGB(32,36,44),TextColor3=Color3.fromRGB(230,236,245)},parent or panel)corners(b)return b
 end
-local title=label("EMPURRAR / DIAG V1",13,0,210,36)title.Active=true title.Font=Enum.Font.GothamBold
+local title=label("EMPURRAR / DIAG V2",13,0,210,36)title.Active=true title.Font=Enum.Font.GothamBold
 local hide=button("Hide","−",236,3,26)local close=button("Close","×",268,3,25)
 selectButton=button("SelectTool","Item: equipe o item de empurrar",13,44,280)
 status=label("Equipe o item. Grave e empurre normalmente; marque o resultado observado.",13,84,280,63)
@@ -560,7 +537,7 @@ connect(RunService.Heartbeat,function()
         s.nextSample=now+.05 sample(s)
         status.Text="Ativacoes: "..s.activations.." | envios: "..s.outgoing.." | animacoes: "..s.animations
             .."\nMais proximo: "..fmt(s.nearest).." studs | "..math.ceil(s.deadline-now).."s"
-            .."\nEnvios: "..(bridge.installed and"observador ativo"or"observador indisponivel")
+            .."\nColeta local, sem captura global de envios"
     end
 end)
 state.close=function()
@@ -571,4 +548,4 @@ state.close=function()
 end
 connect(close.Activated,state.close)connect(gui.Destroying,state.close)
 refreshTools()
-print("[CM EMPURRAR DIAG v1] carregado | somente observacao | equipe o item e grave | saida="..state.remoteObserver)
+print("[CM EMPURRAR DIAG v2] carregado | somente observacao | equipe o item e grave | saida="..state.remoteObserver)
