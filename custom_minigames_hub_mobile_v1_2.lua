@@ -1,4 +1,4 @@
--- CM CUSTOM MINIGAMES HUB v1.2 | Obsidian incorporada | Custom Minigames
+-- CM CUSTOM MINIGAMES HUB v1.3 | Obsidian incorporada | Custom Minigames
 local BUNDLE={
 ["aim"]=[=[local ctx=...
 -- CM CAMERA AIM v1 | M16/M4 | mira pela camera; disparo normal do jogo.
@@ -257,7 +257,7 @@ return state
 local env=_G
 if type(getgenv)=="function"then local ok,v=pcall(getgenv)if ok and type(v)=="table"then env=v end end
 local SUPPORTED=1617185934
-print("[CM HUB v1.2 COLORPICKER-FIX] Iniciando revisao corrigida")
+print("[CM HUB v1.3 GLITCHES] Iniciando revisao corrigida")
 if game.GameId~=SUPPORTED then warn("[CM HUB] Aguarda Custom Minigames.")return end
 if not game:IsLoaded()then game.Loaded:Wait()end
 local lock=env.__CM_HUB_BOOT_LOCK
@@ -273,7 +273,7 @@ local function quote(source)
 end
 local function runtimeSource()
     local keys={}for key in pairs(bundle)do table.insert(keys,key)end table.sort(keys)
-    local lines={"-- CM CUSTOM MINIGAMES HUB v1.2 | Obsidian UI | arquivo unico", "local BUNDLE={"}
+    local lines={"-- CM CUSTOM MINIGAMES HUB v1.3 | Obsidian UI | arquivo unico", "local BUNDLE={"}
     for _,key in ipairs(keys)do table.insert(lines,"["..string.format("%q",key).."]="..quote(bundle[key])..",")end
     table.insert(lines,"}\nlocal chunk,err=loadstring(BUNDLE.bootstrap,\"CM_Hub_Bootstrap\")\nassert(chunk,err)\nreturn chunk(BUNDLE)")
     return table.concat(lines,"\n")
@@ -290,7 +290,7 @@ if type(readfile)=="function"and type(writefile)=="function"then
     boot.runtimeReady=ok boot.status=ok and"Runtime salvo e verificado"or("Falha no runtime: "..tostring(problem):sub(1,100))
 end
 local ok,result=pcall(function()
-    local chunk,problem=loadstring(bundle.hub,"CM_Hub_Core_v1_2")assert(chunk,problem)
+    local chunk,problem=loadstring(bundle.hub,"CM_Hub_Core_v1_3")assert(chunk,problem)
     return chunk(bundle,boot)
 end)
 if env.__CM_HUB_BOOT_LOCK==thisLock then env.__CM_HUB_BOOT_LOCK=nil end
@@ -301,7 +301,8 @@ if not ok then
 end
 return result
 ]=],
-["dodge"]=[=[-- CM DODGEBALL AUTO v3 | Custom Minigames | mesmo nome de upload do diagnostico.
+["dodge"]=[=[local ctx=...
+-- CM DODGEBALL AUTO v3 | Custom Minigames | mesmo nome de upload do diagnostico.
 -- Preve antes; executa somente dentro da zona vermelha. Raio horizontal ajustavel.
 -- Reforco fisico lateral limitado a WalkSpeed, sem alterar posicao, CFrame ou forca do pulo.
 local Players=game:GetService("Players")
@@ -626,6 +627,7 @@ local function choosePlan(first,ttc,balls,root,center,half,own,hum,wait)
     return best,bestHits,bestHitTime
 end
 local function think()
+    if ctx.movementBusy and ctx.movementBusy()then stop("glitch")state.prepared=nil return end
     local now=os.clock()
     local char=me.Character local root=char and char:FindFirstChild("HumanoidRootPart")
     local hum=char and char:FindFirstChildOfClass("Humanoid")
@@ -894,6 +896,7 @@ state.configure=function(c)
     if was and not state.enabled then stop("desativado")state.prepared=nil end
     drawZones()
 end
+state.suspend=function()stop("glitch")state.prepared=nil end
 state.close=function()
     if not state.alive then return end
     stop("fechado")state.alive=false state.enabled=false state.command=nil state.pendingJump=nil
@@ -903,6 +906,403 @@ state.close=function()
     if env[KEY]==state then env[KEY]=nil end
 end
 scan()
+return state
+]=],
+["glitches"]=[=[local ctx=...
+local Players=game:GetService("Players")
+local Workspace=game:GetService("Workspace")
+local RunService=game:GetService("RunService")
+local UIS=game:GetService("UserInputService")
+local me=Players.LocalPlayer
+local env=type(getgenv)=="function"and getgenv()or _G
+local KEY="__CM_GLITCHES_V1"
+local old=env[KEY]if type(old)=="table"and type(old.close)=="function"then pcall(old.close)end
+local ZERO=Vector3.new(0,0,0)
+local state={alive=true,connections={},characterConnections={},trackConnections={},owned={},collision={},logs={},
+    danceEnabled=false,laughEnabled=false,lagEnabled=false,danceTailMS=100,laughHold=0,errors=0,danceWrites=0,falls=0,freezes=0}
+env[KEY]=state
+local function read(o,k)if not o then return nil end local ok,v=pcall(function()return o[k]end)if ok then return v end end
+local function log(s)
+    table.insert(state.logs,string.format("+%.2f %s",os.clock(),s))if #state.logs>45 then table.remove(state.logs,1)end
+    print("[CM GLITCH] "..s)
+end
+local function disconnect(list)for _,c in ipairs(list)do c:Disconnect()end for i=#list,1,-1 do list[i]=nil end end
+local function connect(signal,f,bucket)
+    if not signal then return end
+    local c=signal:Connect(function(...)
+        if not state.alive then return end
+        local ok,problem=pcall(f,...)
+        if not ok then
+            state.errors=state.errors+1
+            if state.recover then pcall(state.recover)end
+            log("ERRO "..tostring(problem):sub(1,140))
+        end
+    end)
+    table.insert(bucket or state.connections,c)return c
+end
+local function stopOwned(track)
+    if not track then return end
+    state.owned[track]=nil
+    pcall(function()track:Stop(.05)track:Destroy()end)
+end
+local function stopEmotes()
+    local list={}for track,kind in pairs(state.owned)do if kind~="jump"then table.insert(list,track)end end
+    for _,track in ipairs(list)do stopOwned(track)end
+end
+local function restoreDance()
+    state.dance=nil state.clipActive=false
+    for part,original in pairs(state.collision)do
+        pcall(function()if part.Parent and part.CanCollide==false then part.CanCollide=original end end)
+    end
+    state.collision={}
+end
+local function undoFall()
+    local fall=state.fall state.fall=nil
+    if not fall then return end
+    local hum=fall.hum
+    if hum.Parent then
+        pcall(function()if hum.PlatformStand==true then hum.PlatformStand=fall.platform end end)
+        pcall(function()if hum.AutoRotate==false then hum.AutoRotate=fall.auto end end)
+        if hum.Health>0 and not fall.platform then pcall(function()hum:ChangeState(Enum.HumanoidStateType.GettingUp)end)end
+    end
+    log("LEVANTAR")
+end
+local gui=Instance.new("ScreenGui")gui.Name="CM_Lag_Button"gui.ResetOnSpawn=false gui.DisplayOrder=980 gui.Parent=me:WaitForChild("PlayerGui")
+local button=Instance.new("TextButton")button.Name="Lag"button.Size=UDim2.fromOffset(46,46)
+button.AnchorPoint=Vector2.new(1,.5)button.Position=UDim2.new(1,-18,.52,0)
+button.Text="LAG"button.Font=Enum.Font.GothamBold button.TextSize=10 button.TextColor3=Color3.fromRGB(255,255,255)
+button.BorderSizePixel=0 button.AutoButtonColor=false button.Visible=false button.Parent=gui
+local corner=Instance.new("UICorner")corner.CornerRadius=UDim.new(1,0)corner.Parent=button
+local stroke=Instance.new("UIStroke")stroke.Color=Color3.fromRGB(235,239,246)stroke.Thickness=1.5 stroke.Parent=button
+local function paint()
+    button.Visible=state.lagEnabled
+    button.BackgroundColor3=state.frozen and Color3.fromRGB(34,185,105)or Color3.fromRGB(208,55,65)
+end
+local function unfreeze()
+    local frozen=state.frozen state.frozen=nil
+    if frozen then
+        stopOwned(frozen.track)
+        local root,hum=frozen.root,frozen.hum
+        if root.Parent then
+            pcall(function()if root.Anchored==true then root.Anchored=frozen.anchored end end)
+            if not root.Anchored then
+                pcall(function()root.AssemblyLinearVelocity=Vector3.new(frozen.velocity.X,math.min(0,frozen.velocity.Y),frozen.velocity.Z)end)
+                pcall(function()root.AssemblyAngularVelocity=frozen.angular end)
+            end
+        end
+        if hum.Parent then
+            pcall(function()if hum.PlatformStand==true then hum.PlatformStand=frozen.platform end end)
+            pcall(function()if hum.AutoRotate==false then hum.AutoRotate=frozen.auto end end)
+            if hum.Health>0 and not frozen.platform then pcall(function()hum:ChangeState(Enum.HumanoidStateType.Freefall)end)end
+        end
+        log("LAG_OFF suspensao_local")
+    end
+    paint()
+end
+local function idOf(animation)return tostring(read(animation,"AnimationId")or""):match("%d+")end
+local DEFAULT={
+    dance2={R6="182436842",R15="507776043"},
+    laugh={R6="129423131",R15="507770818"},
+    jump={R6="125750702",R15="507765000"},
+}
+local ids={dance2={},laugh={}}
+for kind,set in pairs(DEFAULT)do if ids[kind]then for _,id in pairs(set)do ids[kind][id]=true end end end
+for _,id in ipairs({"182491248","182491277","507776720","507776879"})do ids.dance2[id]=true end
+local function getAnimation(kind)
+    local char,hum=state.character,state.humanoid
+    local animate=char and char:FindFirstChild("Animate")
+    local bank=animate and animate:FindFirstChild(kind)
+    if bank then
+        if bank:IsA("Animation")then return bank,false end
+        for _,object in ipairs(bank:GetDescendants())do if object:IsA("Animation")then return object,false end end
+    end
+    if not hum then return end
+    local animation=Instance.new("Animation")animation.Name="CM_"..kind
+    animation.AnimationId="rbxassetid://"..DEFAULT[kind][hum.RigType==Enum.HumanoidRigType.R15 and"R15"or"R6"]
+    return animation,true
+end
+local function refreshIds()
+    local animate=state.character and state.character:FindFirstChild("Animate")
+    if not animate then return end
+    for kind,set in pairs(ids)do
+        local bank=animate:FindFirstChild(kind)
+        if bank then
+            if bank:IsA("Animation")then local id=idOf(bank)if id then set[id]=true end end
+            for _,object in ipairs(bank:GetDescendants())do if object:IsA("Animation")then local id=idOf(object)if id then set[id]=true end end end
+        end
+    end
+end
+local function kindOf(track)
+    local anim=read(track,"Animation")local id=idOf(anim)
+    local name=(tostring(read(track,"Name")or"").." "..tostring(read(anim,"Name")or"")):lower()
+    for kind,set in pairs(ids)do if (id and set[id])or name:find(kind,1,true)then return kind end end
+end
+local function tracks()
+    local animator=state.animator local hum=state.humanoid
+    local ok,list=pcall(function()
+        if animator then return animator:GetPlayingAnimationTracks()end
+        return hum and hum:GetPlayingAnimationTracks()or{}
+    end)
+    return ok and list or{}
+end
+local function liveKind(kind)
+    for _,track in ipairs(tracks())do if track.IsPlaying and kindOf(track)==kind then return true end end
+    return false
+end
+local function arm(kind,origin)
+    if kind=="dance2"and not state.danceEnabled or kind=="laugh"and not state.laughEnabled then return end
+    local now=os.clock()
+    local current
+    if kind=="dance2"then current=state.dance else current=state.laugh end
+    if current and now-current.started<.3 then return end
+    if state.frozen then unfreeze()end
+    if state.fall then undoFall()end
+    refreshIds()
+    if kind=="dance2"then
+        state.laugh=nil restoreDance()
+        state.dance={started=now,at=now+.6,deadline=now+1.2,source=origin}
+    else
+        restoreDance()state.laugh={started=now,deadline=now+8,seen=false,source=origin}
+    end
+    log("EMOTE "..kind.." origem="..origin)
+end
+local function watchTrack(track)
+    if state.owned[track]=="jump"then return end
+    local kind=kindOf(track)if not kind then return end
+    arm(kind,"animacao")
+    local session
+    if kind=="dance2"then session=state.dance else session=state.laugh end
+    if not session then return end
+    if kind=="laugh"and session then session.seen=true session.track=track end
+    if state.trackConnections[track]then return end
+    local bucket={}state.trackConnections[track]=bucket
+    local function stopped()
+        if kind=="laugh"and state.laugh==session then
+            session.ended=os.clock()session.deadline=os.clock()+4
+            log("LAUGH_FIM aguarda_parede")
+        elseif kind=="dance2"and state.dance==session and session and not session.stopAt then
+            session.stopAt=os.clock()+state.danceTailMS/1000
+        end
+        disconnect(bucket)state.trackConnections[track]=nil
+    end
+    connect(read(track,"Stopped"),stopped,bucket)
+end
+local function castParams()
+    local params=RaycastParams.new()params.FilterType=Enum.RaycastFilterType.Exclude params.IgnoreWater=true params.RespectCanCollide=true
+    local ignore={}
+    for _,player in ipairs(Players:GetPlayers())do if player.Character then table.insert(ignore,player.Character)end end
+    if Workspace.CurrentCamera then table.insert(ignore,Workspace.CurrentCamera)end
+    params.FilterDescendantsInstances=ignore return params
+end
+local function isWall(part)
+    if not part or not part:IsA("BasePart")or not part.CanCollide or not part:IsDescendantOf(Workspace)then return false end
+    for _,player in ipairs(Players:GetPlayers())do if player.Character and part:IsDescendantOf(player.Character)then return false end end
+    return true
+end
+local function wallNear()
+    local root=state.root local char=state.character if not root or not char then return end
+    local look=root.CFrame.LookVector local right=root.CFrame.RightVector
+    local back=Vector3.new(-look.X,0,-look.Z)
+    local side=Vector3.new(right.X,0,right.Z)
+    if back.Magnitude<.1 or side.Magnitude<.1 then return end
+    back=back.Unit side=side.Unit
+    local params=castParams()
+    local origins={root.Position}
+    local torso=char:FindFirstChild("Torso")or char:FindFirstChild("UpperTorso")
+    if torso then table.insert(origins,torso.Position)end
+    for _,direction in ipairs({back,side,side*-1,back*-1,(back+side).Unit,(back-side).Unit})do
+        local reach=.7
+        for _,part in ipairs(char:GetChildren())do if part:IsA("BasePart")then
+            local cf=part.CFrame
+            local extent=math.abs(direction:Dot(cf.RightVector))*part.Size.X*.5+math.abs(direction:Dot(cf.UpVector))*part.Size.Y*.5+math.abs(direction:Dot(cf.LookVector))*part.Size.Z*.5
+            reach=math.max(reach,(part.Position-root.Position):Dot(direction)+extent)
+        end end
+        reach=math.min(reach+.16,3.5)
+        for _,origin in ipairs(origins)do
+            local hit=Workspace:Raycast(origin,direction*reach,params)
+            if hit and isWall(hit.Instance)and math.abs(hit.Normal.Y)<.35 then return hit end
+        end
+    end
+end
+local function fallAtWall(hit)
+    if state.fall or state.frozen then return end
+    local root,hum=state.root,state.humanoid
+    if not root or not hum or hum.Health<=0 or root.Anchored or hum.PlatformStand or hum.Sit then return end
+    if ctx.cancelMovement then ctx.cancelMovement()end
+    local snapshot={root=root,hum=hum,auto=hum.AutoRotate,platform=hum.PlatformStand,started=os.clock()}
+    state.fall=snapshot state.laugh=nil
+    local ok,problem=pcall(function()
+        local position=root.Position local normal=Vector3.new(hit.Normal.X,0,hit.Normal.Z).Unit
+        hum.AutoRotate=false hum.PlatformStand=true hum:ChangeState(Enum.HumanoidStateType.Physics)
+        root.CFrame=CFrame.lookAt(position,position+normal)*CFrame.Angles(math.rad(90),0,0)
+    end)
+    if not ok then undoFall()error(problem)end
+    state.falls=state.falls+1
+    log("QUEDA parede="..hit.Instance:GetFullName().." colisao_alterada=false deslocamento_forcado=false")
+end
+local function freeze()
+    if not state.lagEnabled then return end
+    if state.frozen then unfreeze()return end
+    local root,hum=state.root,state.humanoid
+    if not root or not hum or hum.Health<=0 or root.Anchored or hum.Sit then return end
+    if ctx.cancelMovement then ctx.cancelMovement()end
+    restoreDance()state.laugh=nil undoFall()stopEmotes()
+    local snapshot={root=root,hum=hum,anchored=root.Anchored,auto=hum.AutoRotate,platform=hum.PlatformStand,
+        velocity=root.AssemblyLinearVelocity,angular=root.AssemblyAngularVelocity,started=os.clock()}
+    state.frozen=snapshot
+    local ok,problem=pcall(function()
+        hum.AutoRotate=false hum.PlatformStand=true
+        root.AssemblyLinearVelocity=ZERO root.AssemblyAngularVelocity=ZERO root.Anchored=true
+        assert(root.Anchored,"suspensao nao foi aplicada")
+    end)
+    if not ok then unfreeze()error(problem)end
+    if state.animator then
+        local animation,created=getAnimation("jump")
+        local loaded,track=pcall(function()return state.animator:LoadAnimation(animation)end)
+        if created and animation then animation:Destroy()end
+        if loaded and track then
+            state.owned[track]="jump"snapshot.track=track
+            pcall(function()track.Priority=Enum.AnimationPriority.Action4 track.Looped=true track:Play(.05,1,1)end)
+        end
+    end
+    state.freezes=state.freezes+1 log("LAG_ON suspensao_local=true rede_alterada=false")paint()
+end
+local function attach()
+    local char=me.Character local hum=char and char:FindFirstChildOfClass("Humanoid")local root=char and char:FindFirstChild("HumanoidRootPart")
+    local animator=hum and hum:FindFirstChildOfClass("Animator")
+    if char==state.character and hum==state.humanoid and animator==state.animator and root==state.root then return end
+    restoreDance()state.laugh=nil undoFall()unfreeze()stopEmotes()disconnect(state.characterConnections)
+    for _,bucket in pairs(state.trackConnections)do disconnect(bucket)end state.trackConnections={}
+    state.character=char state.humanoid=hum state.root=root state.animator=animator
+    refreshIds()
+    if animator then connect(animator.AnimationPlayed,watchTrack,state.characterConnections)end
+    if hum then connect(read(hum,"Died"),function()restoreDance()state.laugh=nil undoFall()unfreeze()end,state.characterConnections)end
+end
+state.play=function(kind)
+    if kind~="dance2"and kind~="laugh"then return false end
+    if kind=="dance2"and not state.danceEnabled or kind=="laugh"and not state.laughEnabled then return false end
+    attach()
+    if not state.animator or not state.humanoid or state.humanoid.Health<=0 or not state.root or state.root.Anchored then return false end
+    local oldTracks={}for track,k in pairs(state.owned)do if k~="jump"then table.insert(oldTracks,track)end end
+    for _,track in ipairs(oldTracks)do stopOwned(track)end
+    arm(kind,"botao")
+    local animation,created=getAnimation(kind)
+    local ok,track=pcall(function()return state.animator:LoadAnimation(animation)end)
+    if created and animation then animation:Destroy()end
+    if not ok or not track then log("ANIMACAO_INDISPONIVEL "..kind)return false end
+    state.owned[track]=kind
+    local played,problem=pcall(function()
+        track.Priority=Enum.AnimationPriority.Action track.Looped=kind=="dance2"
+        track:Play(.1,1,1)
+    end)
+    if not played then
+        stopOwned(track)restoreDance()state.laugh=nil log("ANIMACAO_FALHOU "..tostring(problem):sub(1,100))return false
+    end
+    watchTrack(track)
+    return true
+end
+local function command(text)
+    local normalized=tostring(text or""):lower():match("^%s*(.-)%s*$")
+    local kind=normalized:match("^/e%s+(%w+)$")or normalized:match("^/emote%s+(%w+)$")
+    if kind=="dance2"or kind=="laugh"then arm(kind,"comando")end
+end
+connect(read(me,"Chatted"),command)
+pcall(function()
+    local chat=game:GetService("TextChatService")
+    connect(chat.SendingMessage,function(message)if message then command(message.Text)end end)
+end)
+local dragging
+connect(button.InputBegan,function(input)
+    if input.UserInputType==Enum.UserInputType.Touch or input.UserInputType==Enum.UserInputType.MouseButton1 then
+        dragging={input=input,start=input.Position,position=button.Position,moved=false}
+    end
+end)
+connect(UIS.InputChanged,function(input)
+    if not dragging or input~=dragging.input and input.UserInputType~=Enum.UserInputType.MouseMovement then return end
+    local delta=input.Position-dragging.start
+    if delta.Magnitude>8 then dragging.moved=true end
+    if dragging.moved then
+        local view=Workspace.CurrentCamera and Workspace.CurrentCamera.ViewportSize or Vector2.new(840,420)
+        local startX=dragging.position.X.Scale*view.X+dragging.position.X.Offset
+        local startY=dragging.position.Y.Scale*view.Y+dragging.position.Y.Offset
+        button.Position=UDim2.fromOffset(math.clamp(startX+delta.X,46,view.X),math.clamp(startY+delta.Y,23,view.Y-23))
+    end
+end)
+connect(UIS.InputEnded,function(input)
+    if dragging and input==dragging.input then if dragging.moved then state.suppressUntil=os.clock()+.25 end dragging=nil end
+end)
+connect(button.Activated,function()if os.clock()>=(state.suppressUntil or 0)and not(dragging and dragging.moved)then freeze()end end)
+state.tick=function()
+    attach()
+    local now=os.clock()local hum,root=state.humanoid,state.root
+    if not hum or not root or hum.Health<=0 then restoreDance()state.laugh=nil undoFall()unfreeze()return end
+    if state.frozen then
+        local frozen=state.frozen
+        if not state.lagEnabled or root~=frozen.root or not root.Anchored then unfreeze()
+        elseif frozen.track and not frozen.posed and frozen.track.Length>0 then
+            frozen.track.TimePosition=math.min(.18,frozen.track.Length*.5)frozen.track:AdjustSpeed(0)frozen.posed=true
+        end
+        return
+    end
+    if state.fall then
+        if not state.laughEnabled or state.laughHold>0 and now-state.fall.started>=state.laughHold then undoFall()end
+    end
+    local dance=state.dance
+    if dance then
+        if not state.danceEnabled or now>=dance.deadline or dance.stopAt and now>=dance.stopAt then restoreDance()
+        else
+            local playing=liveKind("dance2")
+            if now>=dance.at and not state.clipActive then
+                if playing then state.clipActive=true log("DANCE_CLIP_ON")
+                else restoreDance()end
+            end
+            if state.clipActive then
+                for _,part in ipairs(state.character:GetDescendants())do if part:IsA("BasePart")then
+                    if state.collision[part]==nil then state.collision[part]=part.CanCollide end
+                    if part.CanCollide then part.CanCollide=false state.danceWrites=state.danceWrites+1 end
+                end end
+                if not playing and not dance.stopAt then dance.stopAt=now+state.danceTailMS/1000 end
+            end
+        end
+    end
+    local laugh=state.laugh
+    if laugh then
+        if not state.laughEnabled or now>laugh.deadline then state.laugh=nil
+        else
+            local playing=liveKind("laugh")
+            if playing then laugh.seen=true
+            elseif laugh.seen and not laugh.ended then laugh.ended=now laugh.deadline=now+4 log("LAUGH_FIM aguarda_parede")end
+            if laugh.ended then local wall=wallNear()if wall then fallAtWall(wall)end end
+        end
+    end
+end
+connect(RunService.PreSimulation,state.tick)
+state.configure=function(c)
+    state.danceEnabled=c.danceEnabled state.laughEnabled=c.laughEnabled state.lagEnabled=c.lagEnabled
+    state.danceTailMS=c.danceTailMS state.laughHold=c.laughHold
+    if not state.danceEnabled then restoreDance()end
+    if not state.laughEnabled then state.laugh=nil undoFall()end
+    if not state.lagEnabled then unfreeze()end
+    paint()
+end
+state.recover=function()restoreDance()state.laugh=nil undoFall()unfreeze()stopEmotes()end
+state.freeze=freeze
+state.report=function()
+    return "CM GLITCHES v1 | dance="..tostring(state.danceEnabled).." laugh="..tostring(state.laughEnabled).." lag="..tostring(state.frozen~=nil)
+        .."\nquedas="..state.falls.." suspensoes="..state.freezes.." escritas_colisao_dance="..state.danceWrites.." escritas_colisao_laugh=0 erros="..state.errors
+        .."\nSuspensao local; rede nao e alterada. Laugh nao garante entrar/permanecer na parede.\n"..table.concat(state.logs,"\n")
+end
+state.close=function()
+    if not state.alive then return end
+    state.recover()state.alive=false
+    disconnect(state.connections)disconnect(state.characterConnections)
+    for _,bucket in pairs(state.trackConnections)do disconnect(bucket)end
+    local owned={}for track in pairs(state.owned)do table.insert(owned,track)end
+    for _,track in ipairs(owned)do stopOwned(track)end
+    gui:Destroy()if env[KEY]==state then env[KEY]=nil end
+end
+state.button=button
+attach()paint()
 return state
 ]=],
 ["hex"]=[=[local ctx=...
@@ -923,7 +1323,7 @@ end
 local KEY="__CM_COLOR_PLATFORMS_V1"
 local previous=env[KEY]
 if type(previous)=="table"and type(previous.close)=="function"then pcall(previous.close)end
-local state={alive=true,enabled=true,walkEnabled=false,showMarker=true,margin=3,walkState="Desligado",connections={},messageConnections={},labels={},serial=0,
+local state={alive=true,enabled=true,walkEnabled=false,walkDelay=0,showMarker=true,margin=3,walkState="Desligado",connections={},messageConnections={},labels={},serial=0,
     accepted=0,platforms=nil,holder=nil,cue=nil,target=nil,errors=0,lastPoll=-math.huge,status="Aguardando cor"}
 env[KEY]=state
 local COLORS={Brown="MARROM",Pink="ROSA",White="BRANCO",Purple="ROXO",Yellow="AMARELO",Blue="AZUL",Green="VERDE"}
@@ -982,7 +1382,7 @@ local function clear(reason)
 end
 local function show()
     local target=state.target
-    local enabled=state.enabled and target~=nil and target.Parent~=nil
+    local enabled=state.enabled and target~=nil and target.Parent~=nil and not(state.walkCue==state.cue and state.arrived)
     highlight.Enabled=enabled marker.Enabled=enabled and state.showMarker
     highlight.Adornee=target marker.Adornee=target
     if target then
@@ -1146,7 +1546,7 @@ local function closestPoint(point,polygon)
     return nearest,false
 end
 local function walkStep()
-    if not state.walkEnabled or not state.enabled then stopWalking("Desligado")return end
+    if not state.walkEnabled then stopWalking("Desligado")return end
     local cue,target=state.cue,state.target
     if not cue or not target or target.Parent~=state.platforms or not target.CanCollide then stopWalking("Aguardando cor")return end
     local char=me.Character local hum=char and char:FindFirstChildOfClass("Humanoid")
@@ -1155,19 +1555,13 @@ local function walkStep()
     if Workspace.CurrentCamera and Workspace.CurrentCamera.CameraType==Enum.CameraType.Scriptable then stopWalking("Camera especial")return end
     if UIS:GetFocusedTextBox()or ctx.focused==false then stopWalking("Pausado")return end
     if ctx.dodgeActive and ctx.dodgeActive()then stopWalking("Esquiva tem prioridade")return end
-    local manual=manualMove()
-    if not manual then stopWalking("Aguardando leitura do direcional")return end
-    if manual.Magnitude>.05 then
-        state.manualUntil=os.clock()+.22
-        -- Native controls already supplied the manual direction; never cancel it here.
-        state.walkOwn=false state.walkHum=nil state.destination=nil state.walkState="Controle manual"return
-    end
-    if os.clock()<(state.manualUntil or 0)then stopWalking("Controle manual")return end
+    if ctx.movementBusy and ctx.movementBusy()then stopWalking("Em espera")return end
     if state.walkCue~=cue then
         stopWalking("Nova cor")state.walkCue=cue state.arrived=false state.destination=nil state.walkRoot=root
     end
     if state.walkRoot~=root then stopWalking("Personagem mudou; aguarda proxima cor")return end
     if state.arrived then stopWalking("Chegou; aguardando proxima cor")return end
+    if os.clock()<cue.received+(state.walkDelay or 0)then stopWalking("Delay")return end
     local localPosition=target.CFrame:PointToObjectSpace(root.Position)
     if math.abs(localPosition.Y-target.Size.Y*.5)>18 or Vector3.new(localPosition.X,0,localPosition.Z).Magnitude>350 then
         stopWalking("Fora da arena")return
@@ -1177,14 +1571,28 @@ local function walkStep()
     if not polygon then stopWalking("Geometria indisponivel")return end
     local point=Vector3.new(localPosition.X,0,localPosition.Z)
     local nearest,inside=closestPoint(point,polygon)
-    if inside then state.arrived=true stopWalking("Chegou; aguardando proxima cor")return end
+    if inside then state.arrived=true stopWalking("Chegou")show()return end
     if not state.destination then state.destination=nearest end
     local localDestination=state.destination
     local world=target.CFrame:PointToWorldSpace(Vector3.new(localDestination.X,target.Size.Y*.5,localDestination.Z))
     local delta=Vector3.new(world.X-root.Position.X,0,world.Z-root.Position.Z)
-    if delta.Magnitude<.12 then state.arrived=true stopWalking("Chegou; aguardando proxima cor")return end
+    if delta.Magnitude<.12 then state.arrived=true stopWalking("Chegou")show()return end
     -- Approach the edge without stepping past it at high frame intervals.
     local direction=delta.Unit*math.min(1,delta.Magnitude/math.max(1,hum.WalkSpeed*.10))
+    local manual=manualMove()
+    if manual and manual.Magnitude>.05 then
+        local cam=Workspace.CurrentCamera local cf=cam and cam.CFrame
+        local input=Vector3.new(manual.X,0,manual.Z)
+        if cf and cf.RightVector and cf.LookVector then
+            local right=Vector3.new(cf.RightVector.X,0,cf.RightVector.Z)
+            local front=Vector3.new(cf.LookVector.X,0,cf.LookVector.Z)
+            if right.Magnitude>.01 and front.Magnitude>.01 then input=right.Unit*manual.X-front.Unit*manual.Z end
+        end
+        -- Allow steering without letting opposite input cancel forward progress.
+        local side=input-delta.Unit*input:Dot(delta.Unit)
+        if side.Magnitude>1 then side=side.Unit end
+        direction=(delta.Unit+side*.25).Unit*direction.Magnitude
+    end
     hum:Move(direction,false)
     state.walkOwn=true state.walkHum=hum state.walkDirection=direction state.walkState="Indo reto a borda mais proxima"
 end
@@ -1198,6 +1606,7 @@ RunService:BindToRenderStep(walkBinding,Enum.RenderPriority.Input.Value+2,functi
 end)
 state.geometry={inset=insetHex,closest=closestPoint}
 state.walkStep=walkStep
+state.suspend=function()stopWalking("Em espera")end
 
 local function relevantObject(object)
     return object.Name=="Map"or object.Name=="Platforms"or COLORS[object.Name]~=nil
@@ -1243,7 +1652,7 @@ end)
 state.configure=function(c)
     local was=state.walkEnabled
     if state.margin~=c.hexMargin then state.destination=nil end
-    state.enabled=c.hexEnabled state.walkEnabled=c.hexWalk state.showMarker=c.hexMarker state.margin=c.hexMargin
+    state.enabled=c.hexEnabled state.walkEnabled=c.hexWalk state.walkDelay=c.hexDelay or 0 state.showMarker=c.hexMarker state.margin=c.hexMargin
     highlight.FillColor=Color3.fromHex(c.hexFill)highlight.OutlineColor=Color3.fromHex(c.hexOutline)
     highlight.FillTransparency=c.hexTransparency
     if was and not state.walkEnabled then stopWalking("Desligado")end
@@ -1252,7 +1661,7 @@ end
 state.report=function()
     return "CM HUB HEXAGON v1 | destaque="..tostring(state.enabled).." ir_ao_bloco="..tostring(state.walkEnabled)
         .."\ncor="..tostring(state.cue and state.cue.color).." movimento="..state.walkState.." erros="..state.errors
-        .."\nChegada trava apenas a rota desta rodada. Direcional manual tem prioridade; pulo permanece livre."
+        .."\ndelay="..tostring(state.walkDelay).." chegada="..tostring(state.arrived)
 end
 state.close=function()
     if not state.alive then return end
@@ -1279,12 +1688,13 @@ local previous=env[KEY]
 if type(previous)=="table"and type(previous.close)=="function"then pcall(previous.close)end
 local defaults={
     dodgeEnabled=false,dodgeRadius=60,dodgeRings=true,dodgePlan=true,
-    hexEnabled=true,hexWalk=false,hexMarker=true,hexMargin=3,hexFill="23F5A0",hexOutline="FFFFFF",hexTransparency=.42,
+    hexEnabled=true,hexWalk=false,hexDelay=0,hexMarker=true,hexMargin=3,hexFill="23F5A0",hexOutline="FFFFFF",hexTransparency=.42,
     aimEnabled=false,aimRecoil=true,aimResponse=25,aimTeamCheck=false,hitboxEnabled=false,hitboxSize=6,hitboxShow=true,
     pushEnabled=false,pushRange=5,pushCooldown=1.65,
+    danceEnabled=false,laughEnabled=false,lagEnabled=false,danceTailMS=100,laughHold=0,
     autoSave=true,autoRestore=true,autoTeleport=true,autoExec=true,menuHidden=false,uiScale=90,theme="Escuro",
 }
-local rules={dodgeRadius={6,60},hexMargin={1,6},hexFill="color",hexOutline="color",hexTransparency={0,1},
+local rules={dodgeRadius={6,60},hexMargin={1,6},hexDelay={0,3},hexFill="color",hexOutline="color",hexTransparency={0,1},danceTailMS={50,200},laughHold={0,10},
     aimResponse={5,80},hitboxSize={2,20},pushRange={1,8},pushCooldown={.8,3},uiScale={65,125},theme={"Escuro","Azul","Roxo"}}
 local function compile(source,name,...)
     local chunk,problem=loadstring(source,name)assert(chunk,problem)return chunk(...)
@@ -1317,7 +1727,7 @@ local hub={alive=true,jobId=game.JobId,modules={},connections={},config=config,s
 env[KEY]=hub
 local function log(text)
     table.insert(hub.logs,text)if #hub.logs>30 then table.remove(hub.logs,1)end
-    print("[CM HUB v1.2] "..text)
+    print("[CM HUB v1.3] "..text)
 end
 local Library
 local function flush(force)
@@ -1383,10 +1793,14 @@ ctx.manualInput=function()
         down(Enum.KeyCode.S)+down(Enum.KeyCode.Down)-down(Enum.KeyCode.W)-down(Enum.KeyCode.Up))
 end
 ctx.dodgeActive=function()local d=hub.modules.dodge return d and d.command~=nil end
+ctx.movementBusy=function()local g=hub.modules.glitches return g and(g.frozen~=nil or g.fall~=nil)or false end
+ctx.cancelMovement=function()
+    for _,name in ipairs({"dodge","hex"})do local m=hub.modules[name]if m and m.suspend then m.suspend()end end
+end
 if UIS.WindowFocusReleased then connect(UIS.WindowFocusReleased,function()ctx.focused=false flush(false)end)end
 if UIS.WindowFocused then connect(UIS.WindowFocused,function()ctx.focused=true end)end
 acquireControls()
-for _,name in ipairs({"dodge","hex","aim","push"})do
+for _,name in ipairs({"dodge","hex","aim","push","glitches"})do
     local ok,module=pcall(compile,bundle[name],"CM_Hub_"..name,ctx)
     if not ok or type(module)~="table"then
         hub.close()error("[CM HUB] Modulo "..name.." falhou: "..tostring(module))
@@ -1394,7 +1808,7 @@ for _,name in ipairs({"dodge","hex","aim","push"})do
     hub.modules[name]=module
 end
 local function applyModules()
-    for _,name in ipairs({"dodge","hex","aim","push"})do
+    for _,name in ipairs({"dodge","hex","aim","push","glitches"})do
         local module=hub.modules[name]
         module.configure(config)
     end
@@ -1465,16 +1879,16 @@ local function setupAuto()
     hub.autoStatus=teleport.."\n"..restart
 end
 local changedAt=0
-local Window=Library:CreateWindow({Title="Custom Minigames",Footer="nt · CM HUB v1.2",Center=true,AutoShow=not config.menuHidden,
+local Window=Library:CreateWindow({Title="Custom",Footer="nt · v1.3",Center=true,AutoShow=not config.menuHidden,
     Size=UDim2.fromOffset(670,445),Resizable=true,ShowCustomCursor=false,ShowMobileButtons=true,MobileButtonsSide="Right",
     Font=Enum.Font.Gotham,CornerRadius=9,UnlockMouseWhileOpen=true,EnableSidebarResize=false})
 hub.window=Window
 Library:SetDPIScale(config.uiScale)
 applyTheme()
 local Tabs={
-    dodge=Window:AddTab("Auto Dodgeball","shield"),hex=Window:AddTab("Hexagon","hexagon"),
-    aim=Window:AddTab("Custom Aimbot","crosshair"),push=Window:AddTab("Auto Push","hand"),
-    glitches=Window:AddTab("Glitches","flask-conical"),settings=Window:AddTab("Configuracoes","settings")}
+    dodge=Window:AddTab("Dodge","shield"),hex=Window:AddTab("Hexagon","hexagon"),
+    aim=Window:AddTab("Aim","crosshair"),push=Window:AddTab("Push","hand"),
+    glitches=Window:AddTab("Glitches","flask-conical"),settings=Window:AddTab("Config","settings")}
 hub.tabs=Tabs
 local controls={}
 local function changed(key,value)
@@ -1506,11 +1920,10 @@ local function picker(g,key,text)
     assert(c and type(c.OnChanged)=="function","Seletor de cor nao registrado: "..key)
     c:OnChanged(function(value)changed(key,value:ToHex())end)controls[key]=c return c
 end
-local function text(g,s)return g:AddLabel({Text=s,DoesWrap=true})end
 local function copyReport()
-    local lines={"CM CUSTOM MINIGAMES HUB v1.2 | PlaceId="..tostring(game.PlaceId),
+    local lines={"CM CUSTOM MINIGAMES HUB v1.3 | PlaceId="..tostring(game.PlaceId),
         "Config="..store.status,"Auto="..tostring(hub.autoStatus),"Runtime="..boot.status}
-    for _,name in ipairs({"dodge","hex","aim","push"})do
+    for _,name in ipairs({"dodge","hex","aim","push","glitches"})do
         local module=hub.modules[name]table.insert(lines,"\n"..module.report())
     end
     if hub.lastError then table.insert(lines,"HUB_ERRO="..hub.lastError)end
@@ -1519,39 +1932,33 @@ local function copyReport()
     print(result)notify("Relatorio enviado ao console.")
 end
 hub.copyReport=copyReport
-local g=group(Tabs.dodge,"Esquiva")
-toggle(g,"dodgeEnabled","Ativar Auto Dodgeball")slider(g,"dodgeRadius","Raio da zona (studs)")
-text(g,"Prepara antes; executa dentro da zona. Ignora bolas cinzas, aliadas e em posse de alguem.")
-local v=group(Tabs.dodge,"Visual e estado","Right")
-toggle(v,"dodgeRings","Mostrar circulos vermelhos")toggle(v,"dodgePlan","Mostrar direcao planejada")
-local dodgeStatus=text(v,"Aguardando rodada")
-g=group(Tabs.hex,"Plataforma correta")
-toggle(g,"hexEnabled","Ativar Highlight")toggle(g,"hexMarker","Mostrar AQUI")
-picker(g,"hexFill","Preenchimento")picker(g,"hexOutline","Contorno")slider(g,"hexTransparency","Transparencia",2)
-v=group(Tabs.hex,"Ir ate a plataforma","Right")
-toggle(v,"hexWalk","Ir reto ao bloco destacado","O direcional tem prioridade. Chegou: aguarda a proxima cor.")
-slider(v,"hexMargin","Margem para dentro da borda (studs)",1)
-text(v,"Movimento normal ate a borda mais proxima. Voce pode dirigir e pular. Ao chegar, a rota termina nesta rodada.")
-local hexStatus=text(v,"Aguardando cor")
-g=group(Tabs.aim,"Mira pela camera")
-toggle(g,"aimEnabled","Ativar Custom Aimbot")toggle(g,"aimRecoil","Estabilizar durante os disparos")
-slider(g,"aimResponse","Resposta da camera")toggle(g,"aimTeamCheck","Ignorar aliados")
-text(g,"M16/M4 · primeira pessoa ou shiftlock · alvo visivel mais proximo · verificacao de paredes · disparo manual.")
-local aimStatus=text(g,"Em espera")
+local g=group(Tabs.dodge,"Dodge")
+toggle(g,"dodgeEnabled","Ativo")slider(g,"dodgeRadius","Zona")
+local v=group(Tabs.dodge,"Visual","Right")
+toggle(v,"dodgeRings","Circulos")toggle(v,"dodgePlan","Rota")
+g=group(Tabs.hex,"Hexagon")
+toggle(g,"hexWalk","Auto")slider(g,"hexDelay","Delay (s)",2)slider(g,"hexMargin","Margem",1)
+v=group(Tabs.hex,"Visual","Right")
+toggle(v,"hexEnabled","Highlight")toggle(v,"hexMarker","AQUI")
+picker(v,"hexFill","Cor")picker(v,"hexOutline","Borda")slider(v,"hexTransparency","Transp.",2)
+g=group(Tabs.aim,"Aim")
+toggle(g,"aimEnabled","Ativo")toggle(g,"aimRecoil","Recoil")slider(g,"aimResponse","Resposta")toggle(g,"aimTeamCheck","Ignorar time")
 v=group(Tabs.aim,"Hitbox","Right")
-toggle(v,"hitboxEnabled","Ativar Hitbox Expander")slider(v,"hitboxSize","Tamanho (studs)")toggle(v,"hitboxShow","Mostrar caixas")
-text(v,"A caixa visual e separada. Preserva a transparencia original do torso.")
-g=group(Tabs.push,"Empurrar")
-toggle(g,"pushEnabled","Ativar Auto Push")slider(g,"pushRange","Alcance (studs)",1)slider(g,"pushCooldown","Intervalo (segundos)",2)
-v=group(Tabs.push,"Estado","Right")
-text(v,"Equipe Punch. Ativa o item quando alguem estiver proximo e a frente, respeitando o intervalo. Sua orientacao permanece manual.")
-local pushStatus=text(v,"Equipe Punch")
-g=group(Tabs.glitches,"Glitches")text(g,"Em desenvolvimento. Vamos adicionar as funcoes depois.")
-g=group(Tabs.settings,"Salvar e restaurar")
-toggle(g,"autoSave","Salvar alteracoes automaticamente")toggle(g,"autoRestore","Restaurar recursos e valores ao executar")
-toggle(g,"autoTeleport","Reexecutar apos teleporte")toggle(g,"autoExec","Preparar autoexec do executor")
-g:AddButton({Text="Salvar agora",Func=function()notify(flush(true)and"Configuracao salva e verificada."or store.status)end})
-g:AddButton({Text="Restaurar configuracao salva",Func=function()
+toggle(v,"hitboxEnabled","Ativo")slider(v,"hitboxSize","Tamanho")toggle(v,"hitboxShow","Caixas")
+g=group(Tabs.push,"Push")
+toggle(g,"pushEnabled","Ativo")slider(g,"pushRange","Alcance",1)slider(g,"pushCooldown","Intervalo (s)",2)
+g=group(Tabs.glitches,"Emotes")
+toggle(g,"danceEnabled","Dance2")slider(g,"danceTailMS","Dance (ms)")
+g:AddButton({Text="Dancar",Func=function()if not hub.modules.glitches.play("dance2")then notify("Ative Dance2.")end end})
+toggle(g,"laughEnabled","Laugh")slider(g,"laughHold","Queda (s)",1)
+g:AddButton({Text="Rir",Func=function()if not hub.modules.glitches.play("laugh")then notify("Ative Laugh.")end end})
+g:AddButton({Text="Levantar",Func=function()hub.modules.glitches.recover()end})
+v=group(Tabs.glitches,"Lag","Right")toggle(v,"lagEnabled","Ativo")
+g=group(Tabs.settings,"Config")
+toggle(g,"autoSave","Autosave")toggle(g,"autoRestore","Restaurar")
+toggle(g,"autoTeleport","Teleporte")toggle(g,"autoExec","Autoexec")
+g:AddButton({Text="Salvar",Func=function()notify(flush(true)and"Salvo."or store.status)end})
+g:AddButton({Text="Carregar",Func=function()
     local selected,found=store.load()if not found then notify("Nenhuma configuracao valida encontrada.")return end
     for key,value in pairs(selected)do config[key]=value end
     for key,c in pairs(controls)do
@@ -1562,39 +1969,29 @@ g:AddButton({Text="Restaurar configuracao salva",Func=function()
     hub.dirty=true changedAt=os.clock()
     applyModules()applyTheme()Library:SetDPIScale(config.uiScale)setupAuto()notify("Configuracao restaurada.")
 end})
-local saveStatus=text(g,store.status)
-local autoStatus=text(g,"Preparando autoexec...")
-v=group(Tabs.settings,"Interface e suporte","Right")
-toggle(v,"menuHidden","Iniciar com menu oculto")slider(v,"uiScale","Escala do menu (%)")
+v=group(Tabs.settings,"Menu","Right")
+toggle(v,"menuHidden","Iniciar oculto")slider(v,"uiScale","Escala (%)")
 local theme=v:AddDropdown("theme",{Text="Tema",Values=rules.theme,Default=config.theme})
 theme:OnChanged(function(value)changed("theme",value)end)controls.theme=theme
-v:AddButton({Text="Ocultar menu",Func=function()Library:Toggle(false)end})
-v:AddButton({Text="Copiar relatorio",Func=copyReport})
-v:AddButton({Text="Verificar autoexec",Func=function()flush(false)setupAuto()notify(hub.autoStatus)end})
-v:AddButton({Text="Encerrar script",Func=hub.close})
-text(v,"O botao flutuante da Obsidian reabre o menu. Restauracao e autoexec mostram seu estado ao lado.")
+v:AddButton({Text="Ocultar",Func=function()Library:Toggle(false)end})
+v:AddButton({Text="Relatorio",Func=copyReport})
+v:AddButton({Text="Autoexec",Func=function()flush(false)setupAuto()notify(hub.autoStatus)end})
+v:AddButton({Text="Encerrar",Func=hub.close})
 hub.controls=controls
 Library:OnUnload(function()if hub.alive then hub.close()end end)
 applyModules()setupAuto()
-local nextUI,nextControls=0,0
+local nextControls=0
 connect(RunService.Heartbeat,function()
     local now=os.clock()
     if hub.dirty and config.autoSave and now-changedAt>.2 then flush(false)end
     if now>=nextControls then nextControls=now+1 acquireControls()end
-    if now<nextUI then return end nextUI=now+.2
-    local d,h,a,p=hub.modules.dodge,hub.modules.hex,hub.modules.aim,hub.modules.push
-    dodgeStatus:SetText("Time: "..d.team.." | zona: "..d.radius.."\n"..tostring(d.message or"Aguardando").."\nEsquivas: "..d.dodges.." | pulos: "..d.jumps)
-    hexStatus:SetText(tostring(h.status).."\n"..tostring(h.walkState))
-    aimStatus:SetText(tostring(a.message or"Em espera").."\n"..a.modeSource)
-    pushStatus:SetText(tostring(p.message or"Equipe Punch").."\nTentativas: "..p.attempts)
-    saveStatus:SetText(store.status)autoStatus:SetText(hub.autoStatus or"Indisponivel")
 end)
 local teleported=me.OnTeleport
 if teleported then connect(teleported,function()flush(false)end)end
 if config.autoSave and not loaded then hub.dirty=true flush(false)end
 log(loaded and config.autoRestore and"Configuracao restaurada; recursos reativados conforme o ultimo estado."or"Carregado. Zona 60; ir ao Hexagon comeca desligado.")
 log(hub.autoStatus or boot.status)
-notify("Hub pronto. "..(loaded and config.autoRestore and"Ultimo estado restaurado."or"Configure suas abas."))
+notify("v1.3")
 return hub
 ]=],
 ["license"]=[=[MIT License
@@ -18499,7 +18896,7 @@ function store.save(settings)
 end
 return store
 ]=],
-["version"]=[=[CM HUB v1.2; Obsidian a5835067114abfef44020324803e359e672bc4c7]=],
+["version"]=[=[CM HUB v1.3; Obsidian a5835067114abfef44020324803e359e672bc4c7]=],
 }
 local chunk,err=loadstring(BUNDLE.bootstrap,"CM_Hub_Bootstrap")
 assert(chunk,err)
