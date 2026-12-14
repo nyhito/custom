@@ -1,9 +1,8 @@
--- CM Mapa Leve v3 | Cores originais e acabamento liso nas peças fixas do mapa.
+-- CM Mapa Leve v4 | Mapa liso, bomba piscante e painel visual com FPS simulado.
 -- Execute direto. Repita () para restaurar. ("liso") sempre liga.
 -- Opções adicionais ("pixelado"), ("status") e ("off").
 local request = ...
-local TAG = "[CM Mapa Leve v3] "
-local KEY = "__CM_MAPA_LEVE_V3"
+local KEY = "__CM_MAPA_LEVE_V4"
 local mode = request == "pixelado" and "pixelado" or "liso"
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -13,80 +12,25 @@ if type(getgenv) == "function" then
     if ok and type(result) == "table" then env = result end
 end
 
--- Uma faixa temporária, sem capturar toques e sem depender do console.
-local latest = 0
-local function notice(message, attempt)
-    if not attempt then
-        latest = latest + 1
-        print(TAG .. message)
-    end
-    local shown = pcall(function()
-        local player = Players.LocalPlayer
-        local gui = player and player:FindFirstChildOfClass("PlayerGui")
-        assert(gui, "PlayerGui indisponível")
-        local id = "CM_ML3_Aviso"
-        local oldGui = gui:FindFirstChild(id)
-        if oldGui then oldGui:Destroy() end
-        local box = Instance.new("ScreenGui")
-        box.Name = id
-        box.DisplayOrder = 9000
-        box.ResetOnSpawn = false
-        local label = Instance.new("TextLabel")
-        label.AnchorPoint = Vector2.new(0.5, 0)
-        label.Position = UDim2.new(0.5, 0, 0, 8)
-        label.Size = UDim2.new(0.92, 0, 0, 60)
-        local bounds = Instance.new("UISizeConstraint")
-        bounds.MaxSize = Vector2.new(420,60)
-        bounds.Parent = label
-        label.BackgroundColor3 = Color3.fromRGB(19,23,32)
-        label.BackgroundTransparency = 0.07
-        label.BorderSizePixel = 0
-        label.TextColor3 = Color3.fromRGB(231,245,255)
-        label.TextSize = 14
-        label.Font = Enum.Font.GothamMedium
-        label.TextWrapped = true
-        label.Active = false
-        label.Text = "MAPA LEVE  v3   •   " .. message
-        label.Parent = box
-        local corner = Instance.new("UICorner")
-        corner.CornerRadius = UDim.new(0,12)
-        corner.Parent = label
-        box.Parent = gui
-        game:GetService("Debris"):AddItem(box, 7)
-    end)
-    if not shown then
-        local sent = pcall(function()
-            game:GetService("StarterGui"):SetCore("SendNotification",
-                {Title="Mapa Leve v3", Text=message, Duration=7})
-        end)
-        -- Autoexec pode rodar antes da interface do jogador existir.
-        if not sent and (attempt or 0) < 8 then
-            local ticket = latest
-            task.delay(1, function()
-                if latest == ticket then notice(message, (attempt or 0) + 1) end
-            end)
+local old = env[KEY]
+if request == "status" then
+    if old and old.report then return old.report() end
+    return {active = false}
+end
+local toggleOff = old and old.mode == mode and request ~= "liso"
+for _, key in ipairs({"__CM_MAPA_LEVE_V1","__CM_MAPA_LEVE_V2","__CM_MAPA_LEVE_V3",KEY}) do
+    local previous = env[key]
+    if type(previous) == "table" and type(previous.stop) == "function" then
+        pcall(previous.stop)
+        if key == "__CM_MAPA_LEVE_V3" then
+            local player = Players.LocalPlayer
+            local gui = player and player:FindFirstChildOfClass("PlayerGui")
+            local oldBanner = gui and gui:FindFirstChild("CM_ML3_Aviso")
+            if oldBanner then oldBanner:Destroy() end
         end
     end
 end
-
-local old = env[KEY]
-if request == "status" then
-    if old and old.report then old.report() else notice("Desligado") end
-    return
-end
-local toggleOff = old and old.mode == mode and request ~= "liso"
-for _, key in ipairs({"__CM_MAPA_LEVE_V1","__CM_MAPA_LEVE_V2",KEY}) do
-    local previous = env[key]
-    if type(previous) == "table" and type(previous.stop) == "function" then
-        local ok, why = pcall(previous.stop)
-        if not ok then warn(TAG .. "Ao encerrar a versão anterior | " .. tostring(why)) end
-    end
-end
-if request == "off" or toggleOff then
-    if not old then notice("Desligado") end
-    return
-end
-notice("Iniciando • " .. mode)
+if request == "off" or toggleOff then return end
 
 local state = {active = true, mode = mode}
 local connections, session = {}, nil
@@ -101,10 +45,9 @@ end
 local function disconnect(list)
     for _, c in ipairs(list) do c:Disconnect() end
 end
-local function failed(key, why)
+local function failed(key)
     firstError = firstError or key
     failures = failures + 1
-    if failures <= 3 then warn(TAG .. key .. " | " .. tostring(why)) end
 end
 
 local function protectedName(name)
@@ -158,22 +101,6 @@ local function findMap()
         end
     end
 end
--- Uma pista do local real do piso se a cena estiver organizada de outro jeito.
--- A sondagem nunca autoriza editar um contêiner desconhecido.
-local function floorHint()
-    local ok, path = pcall(function()
-        local avatar = Players.LocalPlayer.Character
-        local anchor = avatar and avatar:FindFirstChild("HumanoidRootPart")
-        if not anchor then return end
-        local filter = RaycastParams.new()
-        filter.FilterType = Enum.RaycastFilterType.Exclude
-        filter.FilterDescendantsInstances = {avatar}
-        local hit = workspace:Raycast(anchor.Position, Vector3.new(0, -120, 0), filter)
-        if not hit or not withinScene(hit.Instance) then return end
-        return hit.Instance:GetFullName():sub(1,62)
-    end)
-    return ok and path or nil
-end
 local function hostFor(s, item)
     local root = s.map
     if not root.Parent then return end
@@ -199,7 +126,7 @@ local function equal(key, a, b)
 end
 
 -- Registra uma alteração só depois que o cliente aceita a nova propriedade.
-local function change(r, key, value, kind)
+local function change(r, key, value)
     local obj = r.obj
     local ok, err = pcall(function()
         local before = obj[key]
@@ -210,7 +137,7 @@ local function change(r, key, value, kind)
             obj[key] = before
             error("alteração recusada")
         end
-        r.undo[#r.undo + 1] = {key, before, after, kind}
+        r.undo[#r.undo + 1] = {key, before, after}
     end)
     if not ok then failed(key, err) end
     return ok
@@ -259,17 +186,17 @@ local function smooth(r)
     if part.Transparency < 1 then
         local ok, err = pcall(flattenMaterial, r)
         if not ok then failed("material", err) end
-        change(r, "Reflectance", 0, "brilho")
+        change(r, "Reflectance", 0)
         for _, face in ipairs(faces) do
             local v = part[face]
             if v == Enum.SurfaceType.Studs or v == Enum.SurfaceType.Inlet
                 or v == Enum.SurfaceType.Universal then
-                change(r, face, Enum.SurfaceType.Smooth, "faces")
+                change(r, face, Enum.SurfaceType.Smooth)
             end
         end
     end
     if part:IsA("MeshPart") then
-        change(r, "TextureID", "", "malhas")
+        change(r, "TextureID", "")
     end
 end
 
@@ -295,7 +222,6 @@ local function apply(s, item)
         restore(s, item)
         return
     end
-    s.checked[part] = true
     local r = s.edits[item]
     if r and s.verifying and not s.retried[item] and (not retained(r)
         or (mode == "liso" and item == part and part.Transparency < 1
@@ -304,7 +230,6 @@ local function apply(s, item)
         -- O mapa mudou após a primeira escrita. Restaura o que ainda era
         -- nosso e guarda os novos valores do jogo antes da segunda tentativa.
         restore(s, item)
-        s.reapplied = s.reapplied + 1
         r = nil
     end
     if r then
@@ -314,16 +239,16 @@ local function apply(s, item)
     r = {obj = item, part = part, links = {}, undo = {}}
     local ok, why = pcall(function()
         if mode == "pixelado" then
-            if pixelated then change(r, "ResampleMode", pixelated, "imagens") end
+            if pixelated then change(r, "ResampleMode", pixelated) end
         elseif item == part then
             smooth(r)
             if item:IsA("MeshPart") then hideSkin(r) end
         elseif item:IsA("Texture") or item:IsA("Decal") then
-            if not change(r, "Transparency", 1, "imagens") then
-                change(r, "LocalTransparencyModifier", 1, "imagens")
+            if not change(r, "Transparency", 1) then
+                change(r, "LocalTransparencyModifier", 1)
             end
         else
-            change(r, "TextureId", "", "malhas")
+            change(r, "TextureId", "")
         end
     end)
     if not ok then failed(item.ClassName, why) end
@@ -338,46 +263,362 @@ local function apply(s, item)
     listen(r.links, part.AttributeChanged, recheck)
 end
 
-function state.report()
-    local s = session
-    if not s or not s.map.Parent then
-        local hint = floorHint()
-        notice("Aguardando mapa" .. (hint and ("\nPiso • " .. hint) or " • entre na rodada"))
+-- Painel visual inspirado no clipe. Os três números são simulados.
+local panel, line, hud, hudScale
+local random = Random.new()
+local fps10 = random:NextInteger(7000, 8000)
+local hudTime, layoutTime = 0, 0
+
+local function drawStats()
+    local nextValue = random:NextInteger(7000, 8000)
+    if nextValue == fps10 then nextValue = (fps10 == 8000) and 7999 or fps10 + 1 end
+    fps10 = nextValue
+    local fps = fps10 / 10
+    local ms = random:NextInteger(6, 16) / 100
+    if random:NextInteger(1, 9) == 1 then ms = random:NextInteger(17, 30) / 100 end
+    local portion = math.floor(fps * ms / 10 + 0.5)
+    line.Text = string.format('<font color="#BDBDBD">FPS:</font> %.1f/s %.1f msec %d%%', fps, ms, portion)
+end
+
+local function removePanel()
+    if hud then hud:Destroy() end
+    panel, line, hud, hudScale = nil, nil, nil, nil
+end
+
+local function fitPanel()
+    local player = Players.LocalPlayer
+    local gui = player and player:FindFirstChildOfClass("PlayerGui")
+    if hud and (hud.Parent ~= gui or not panel.Parent or not line.Parent) then removePanel() end
+    if not gui then return end
+    if not hud then
+        local stale = gui:FindFirstChild("CM_ML4_Stats")
+        if stale then stale:Destroy() end
+        hud = Instance.new("ScreenGui")
+        hud.Name = "CM_ML4_Stats"
+        hud.ResetOnSpawn = false
+        hud.DisplayOrder = 30
+        hud.IgnoreGuiInset = true
+        pcall(function() hud.ScreenInsets = Enum.ScreenInsets.None end)
+
+        panel = Instance.new("Frame")
+        panel.Name = "Stats"
+        panel.Size = UDim2.fromOffset(584, 65)
+        panel.BackgroundColor3 = Color3.fromRGB(12, 12, 12)
+        panel.BackgroundTransparency = 0.34
+        panel.BorderSizePixel = 0
+        panel.Active = false
+        panel.Parent = hud
+        hudScale = Instance.new("UIScale")
+        hudScale.Parent = panel
+
+        line = Instance.new("TextLabel")
+        line.Name = "FPS"
+        line.Position = UDim2.fromOffset(8, 0)
+        line.Size = UDim2.fromOffset(570, 26)
+        line.BackgroundTransparency = 1
+        line.Active = false
+        line.AutoLocalize = false
+        line.RichText = true
+        line.TextColor3 = Color3.fromRGB(247, 247, 247)
+        line.TextStrokeTransparency = 0.69
+        line.TextXAlignment = Enum.TextXAlignment.Left
+        line.Font = Enum.Font.Code
+        line.TextSize = 24
+        line.Parent = panel
+        drawStats()
+        hud.Parent = gui
+    end
+    local cam = workspace.CurrentCamera
+    local size = cam and cam.ViewportSize
+    local w, h = size and size.X or 1280, size and size.Y or 576
+    if w < 2 or h < 2 then return end
+    local insetX, insetY = 0, 0
+    pcall(function()
+        local tl = game:GetService("GuiService"):GetGuiInset()
+        insetX, insetY = tl.X, tl.Y
+    end)
+    -- Mesmas proporções dos dois recortes, com margem para telas estreitas.
+    local ratio = math.clamp((w / h - 1.25) / 0.9722, 0, 1)
+    local scale = math.clamp((0.39 + 0.61 * ratio) * h / 576, 0.45, 1.35)
+    scale = math.min(scale, math.max(0.2, (w - insetX - 8) / 656))
+    local x = math.max(insetX + 4, math.floor(72 * scale + 0.5))
+    local y = math.max(insetY, math.floor(57 * scale + 0.5))
+    hudScale.Scale = scale
+    panel.Position = UDim2.fromOffset(x, y)
+end
+
+local function tickPanel(dt)
+    layoutTime = layoutTime + dt
+    if layoutTime >= 0.5 then
+        layoutTime = 0
+        local ok = pcall(fitPanel)
+        if not ok then removePanel() failed("painel") end
+    end
+    hudTime = hudTime + dt
+    if hudTime >= 0.1 then
+        hudTime = hudTime % 0.1
+        if line and line.Parent then drawStats() end
+    end
+end
+
+-- Só peças do item visível. O personagem e o contador permanecem intactos.
+local bombs, pulses = {}, {}
+local aliases = {
+    bomb=true, bomba=true, timebomb=true, timedbomb=true, hotbomb=true,
+    bombtool=true, bombitem=true, bombmodel=true, bombtimer=true, bombhandle=true,
+    tickingbomb=true, tickingtimebomb=true, dynamite=true, tnt=true,
+    explosive=true, hotpotato=true, batataquente=true, bombarelogio=true,
+}
+local function marked(node)
+    local key = node.Name:lower():gsub("[^a-z]", "")
+    return aliases[key] or node:GetAttribute("IsBomb") == true or node:GetAttribute("Bomb") == true
+end
+local function findBombRoot(part)
+    if not part:IsDescendantOf(workspace) then return end
+    local node, root, tool = part, nil, nil
+    local parent = part.Parent
+    if parent and parent:IsA("Model") and (Players:GetPlayerFromCharacter(parent)
+        or parent:FindFirstChildOfClass("Humanoid")) then
+        -- Um atributo de posse em uma parte do avatar não identifica o item.
+        local name = part.Name:lower():gsub("[^a-z]", "")
+        if not aliases[name] and name ~= "handle" then return end
+    end
+    while node and node ~= workspace do
+        if node:IsA("Accoutrement") or node:IsA("Accessory") or node:IsA("Backpack") then return end
+        if node:IsA("Model") and (Players:GetPlayerFromCharacter(node)
+            or node:FindFirstChildOfClass("Humanoid") or node:FindFirstChild("HumanoidRootPart")) then
+            break
+        end
+        if node:IsA("Tool") then tool = node end
+        if node:IsA("Tool") or node:IsA("BasePart") or node:IsA("Model") then
+            if marked(node) then root = node end
+        end
+        if tool then break end
+        node = node.Parent
+    end
+    if not root then return end
+    -- Não confundir peças fixas do cenário com um item.
+    if part.Anchored and not tool and not root:FindFirstChildWhichIsA("BillboardGui", true) then return end
+    return root
+end
+
+local function remaining(p)
+    local label = p.timer
+    if not label or not label:IsDescendantOf(p.root) then
+        p.timer = nil
+        local board = p.root:FindFirstChildWhichIsA("BillboardGui", true)
+        if not board then return end
+        for _, obj in ipairs(board:GetDescendants()) do
+            if obj:IsA("TextLabel") and obj.Text:find("%d") then
+                p.timer = obj
+                break
+            end
+        end
+        label = p.timer
+    end
+    if label then
+        local number = label.Text:gsub("<.->",""):gsub(",","."):match("%d+%.?%d*")
+        return tonumber(number)
+    end
+end
+
+local pink = Color3.fromRGB(255, 127, 150)
+local pale = Color3.fromRGB(255, 249, 250)
+local function releaseBomb(part)
+    local b = bombs[part]
+    if not b then return end
+    bombs[part] = nil
+    disconnect(b.links)
+    if b.cover then b.cover:Destroy() end
+    if b.last and part.Color == b.last then pcall(function() part.Color = b.before end) end
+    for _, r in pairs(b.details) do undo(r) end
+    undo(b)
+    b.pulse.count = b.pulse.count - 1
+    if b.pulse.count == 0 then pulses[b.root] = nil end
+end
+
+-- Recurso visual local para material texturizado ou malha sem permissão de escrita.
+local function cover(b)
+    if b.cover then return end
+    local layer = Instance.new("Highlight")
+    layer.Name = "CM_ML4_Tint"
+    layer.Adornee = b.obj
+    layer.DepthMode = Enum.HighlightDepthMode.Occluded
+    layer.FillTransparency = 0
+    layer.OutlineTransparency = 1
+    layer.FillColor = b.pulse.color
+    layer.Parent = b.obj
+    b.cover = layer
+end
+
+local function smoothDetail(b, obj)
+    if b.details[obj] or obj.Parent ~= b.obj then return end
+    local r = {obj = obj, undo = {}}
+    if obj:IsA("Texture") or obj:IsA("Decal") then
+        if not change(r, "Transparency", 1) then cover(b) end
+    elseif obj:IsA("SpecialMesh") or obj:IsA("FileMesh") then
+        if not change(r, "TextureId", "") then cover(b) end
+        change(r, "VertexColor", Vector3.new(1, 1, 1))
+    elseif obj:IsA("SurfaceAppearance") then
+        cover(b)
+    end
+    if obj:IsA("Decal") or obj:IsA("SpecialMesh") or obj:IsA("FileMesh") then b.details[obj] = r end
+end
+
+local function paint(b)
+    local part, color = b.obj, b.pulse.color
+    if b.cover then
+        if b.cover.FillColor ~= color then b.cover.FillColor = color end
         return
     end
-    local count, materials, images, touched, lost = 0, 0, 0, 0, 0
-    local seen = {}
-    for part in pairs(s.checked) do
-        if part.Parent and hostFor(s,part) then count = count + 1 end
+    if b.last and part.Color == b.last and b.applied == color then return end
+    -- O valor novo do jogo tem prioridade na restauração.
+    if not b.last or part.Color ~= b.last then b.before = part.Color end
+    part.Color = color
+    b.last, b.applied = part.Color, color
+end
+
+local function inspectPart(part)
+    if not state.active then return end
+    local root = findBombRoot(part)
+    local prior = bombs[part]
+    if prior and prior.root == root then return end
+    if prior then releaseBomb(part) end
+    if not root then return end
+    local p = pulses[root]
+    if not p then
+        p = {root = root, count = 0, color = pink, phase = 0, step = 0.28, sample = 0}
+        pulses[root] = p
     end
-    for _, r in pairs(s.edits) do
-        local ok, kept = pcall(retained, r)
-        if ok and kept then
-            if not seen[r.part] then
-                seen[r.part] = true
-                touched = touched + 1
+    p.count = p.count + 1
+    local b = {obj = part, root = root, links = {}, undo = {}, details = {}, pulse = p}
+    bombs[part] = b
+    local function recheck()
+        if bombs[part] == b then inspectPart(part) end
+    end
+    listen(b.links, part.AncestryChanged, recheck)
+    listen(b.links, part:GetPropertyChangedSignal("Name"), recheck)
+    listen(b.links, part.AttributeChanged, recheck)
+    if root ~= part then
+        listen(b.links, root:GetPropertyChangedSignal("Name"), recheck)
+        listen(b.links, root.AttributeChanged, recheck)
+    end
+    listen(b.links, part.ChildAdded, function(obj)
+        if bombs[part] == b then smoothDetail(b, obj) end
+    end)
+    listen(b.links, part.ChildRemoved, function(obj)
+        local edit = b.details[obj]
+        if edit then b.details[obj] = nil undo(edit) end
+    end)
+    -- Sem mudar massa, colisão, material físico ou tamanho do objeto móvel.
+    if part.Material ~= Enum.Material.Plastic and part.Material ~= Enum.Material.SmoothPlastic then cover(b) end
+    if part:IsA("MeshPart") and not change(b, "TextureID", "") then cover(b) end
+    change(b, "Reflectance", 0)
+    for _, detail in ipairs(part:GetChildren()) do smoothDetail(b, detail) end
+    if not pcall(paint, b) then cover(b) end
+end
+
+local function consider(part)
+    if not part:IsA("BasePart") then return end
+    if not pcall(inspectPart, part) then
+        releaseBomb(part)
+        failed("peça da bomba")
+    end
+end
+
+local pending, scheduled = {}, false
+local function scanAdded()
+    if not state.active then return end
+    local batch = pending
+    pending, scheduled = {}, false
+    for part in pairs(batch) do consider(part) end
+end
+local function added(obj)
+    if not state.active or not obj.Parent then return end
+    if obj:IsA("BillboardGui") then
+        local parent = obj.Parent
+        if parent and parent:IsA("BasePart") then obj = parent else return end
+    end
+    if not obj:IsA("BasePart") then return end
+    if obj.Anchored and not marked(obj) and not (obj.Parent and marked(obj.Parent)) then return end
+    pending[obj] = true
+    if not scheduled then scheduled = true task.defer(scanAdded) end
+end
+local function startBombs()
+    listen(connections, workspace.DescendantAdded, added)
+    listen(connections, workspace.DescendantRemoving, function(obj)
+        pending[obj] = nil
+        if bombs[obj] then releaseBomb(obj) end
+    end)
+    -- O carregamento inicial é parcelado. Depois disso bastam as adições
+    -- e a conferência dos itens equipados.
+    task.defer(function()
+        if not state.active then return end
+        for i, obj in ipairs(workspace:GetDescendants()) do
+            if not state.active then return end
+            added(obj)
+            if i % 512 == 0 then RunService.Heartbeat:Wait() end
+        end
+    end)
+end
+
+-- Reconfere somente os itens dos personagens para cobrir nomes tardios e trocas de dono.
+local function checkHeld()
+    for _, player in ipairs(Players:GetPlayers()) do
+        local ch = player.Character
+        if ch and ch.Parent then
+            for _, item in ipairs(ch:GetChildren()) do
+                if item:IsA("Tool") or (item:IsA("Model") and marked(item)) then
+                    for _, obj in ipairs(item:GetDescendants()) do
+                        if obj:IsA("BasePart") and not bombs[obj] then consider(obj) end
+                    end
+                elseif item:IsA("BasePart") and not bombs[item] and marked(item) then
+                    consider(item)
+                end
             end
-            if r.skin then images = images + 1 end
-            local mat = false
-            for _, row in ipairs(r.undo) do
-                if row[4] == "imagens" or row[4] == "malhas" then images = images + 1 end
-                if row[1] == "Material" or row[1] == "MaterialVariant" then mat = true end
-            end
-            if mat then materials = materials + 1 end
-        else
-            lost = lost + 1
         end
     end
-    local place = s.map.Parent == workspace and "Workspace." .. s.map.Name
-        or "Workspace." .. s.map.Parent.Name .. "." .. s.map.Name
-    local label = mode == "liso" and "Liso" or "Pixelado"
-    if count == 0 and touched == 0 then label = "Sem peças elegíveis"
-    elseif touched == 0 and failures == 0 and lost == 0 then label = "Sem textura a alterar"
-    elseif lost > 0 then label = "Mudanças desfeitas pelo jogo"
-    elseif failures > 0 then label = "Falha em " .. (firstError or "aplicar") end
-    notice(label .. " • " .. place .. "\n" .. touched .. "/" .. count
-        .. " peças alteradas • " .. images .. " imagens • " .. failures .. " erros")
-    print(TAG .. "materiais=" .. materials .. " reaplicados=" .. s.reapplied .. " revertidos=" .. lost)
+end
+local heldTime = 0
+local function tickBombs(dt)
+    heldTime = heldTime + dt
+    if heldTime >= 0.5 then
+        heldTime = 0
+        if not pcall(checkHeld) then failed("item equipado") end
+        -- Se o jogo recarregar uma textura mais tarde, cobre só essa peça.
+        for _, b in pairs(bombs) do
+            if not b.cover then
+                local needsCover = b.obj:IsA("MeshPart") and b.obj.TextureID ~= ""
+                for detail in pairs(b.details) do
+                    if detail:IsA("Decal") and detail.Transparency < 1 then needsCover = true end
+                    if (detail:IsA("SpecialMesh") or detail:IsA("FileMesh")) and detail.TextureId ~= "" then
+                        needsCover = true
+                    end
+                end
+                if needsCover and not pcall(cover, b) then failed("textura") end
+            end
+        end
+    end
+    for _, p in pairs(pulses) do
+        p.sample = p.sample - dt
+        if p.sample <= 0 then
+            p.sample = 0.15
+            local ok, seconds = pcall(remaining, p)
+            p.step = ok and seconds and math.clamp(seconds * 0.093, 0.18, 0.38) or 0.28
+        end
+        p.phase = (p.phase + dt / p.step) % 2
+        p.color = p.phase < 1 and pink or pale
+    end
+    for _, b in pairs(bombs) do
+        if not pcall(paint, b) then failed("cor") releaseBomb(b.obj) end
+    end
+end
+
+function state.report()
+    local n = 0
+    for _ in pairs(bombs) do n = n + 1 end
+    return {active = state.active, mode = mode, map = session and session.map.Name,
+        bombParts = n, hud = hud ~= nil, simulated = true, failures = failures, firstError = firstError}
 end
 
 local function closeMap()
@@ -393,8 +634,8 @@ local function refresh()
     local map = findMap()
     if session and session.map == map then return end
     closeMap()
-    if not map then state.report() return end
-    local s = {map = map, edits = {}, links = {}, checked = setmetatable({}, {__mode="k"}), reapplied = 0}
+    if not map then return end
+    local s = {map = map, edits = {}, links = {}}
     session = s
     local queue, queued, busy = {}, {}, false
     local function drain()
@@ -412,11 +653,9 @@ local function refresh()
         if s.verifying then
             s.verifying = false
             s.retried = nil
-            s.confirm = 0.6
-        elseif not s.reported or (not s.hadChanges and next(s.edits)) then
-            s.reported, s.hadChanges = true, next(s.edits) ~= nil
+        elseif not s.scanned or (not s.hadChanges and next(s.edits)) then
+            s.scanned, s.hadChanges = true, next(s.edits) ~= nil
             s.verify = 1.25
-            state.report()
         end
     end
     local function enqueue(obj)
@@ -443,10 +682,9 @@ local function refresh()
         s.retried = {}
         enqueue(map)
         for _, obj in ipairs(map:GetDescendants()) do enqueue(obj) end
-        if not busy then s.verifying = false state.report() end
+        if not busy then s.verifying = false s.retried = nil end
     end
     listen(s.links, map.DescendantRemoving, function(item)
-        s.checked[item] = nil
         restore(s, item)
     end)
     listen(s.links, map.DescendantAdded, function(item)
@@ -465,7 +703,6 @@ local function refresh()
     listen(s.links, map.AncestryChanged, refresh)
     enqueue(map)
     for _, obj in ipairs(map:GetDescendants()) do enqueue(obj) end
-    if not busy then notice("Aguardando peças • " .. map.Name) end
 end
 
 function state.stop()
@@ -474,11 +711,12 @@ function state.stop()
     disconnect(connections)
     closeMap()
     if env[KEY] == state then env[KEY] = nil end
-    notice("Desligado • erros registrados " .. failures)
+    for part in pairs(bombs) do releaseBomb(part) end
+    removePanel()
 end
 
 local stored = pcall(function() env[KEY] = state end)
-if not stored then notice("Não foi possível guardar o estado local") return end
+if not stored then return end
 listen(connections, workspace.ChildRemoved, function(obj)
     if session and obj == session.map then refresh() end
 end)
@@ -493,18 +731,15 @@ listen(connections, RunService.Heartbeat, function(dt)
     if s and s.verify then
         s.verify = s.verify - dt
         if s.verify <= 0 then s.verify = nil s.verifyMap() end
-    elseif s and s.confirm then
-        s.confirm = s.confirm - dt
-        if s.confirm <= 0 then s.confirm = nil state.report() end
     end
+    tickPanel(dt)
+    tickBombs(dt)
     if s and s.map.Parent == workspace and s.map.Name == "Map" then return end
     elapsed = elapsed + dt
     if elapsed < 1.5 then return end
     elapsed = 0
     if findMap() then refresh() end
 end)
-local success, problem = pcall(refresh)
-if not success then
-    state.stop()
-    notice("Erro ao iniciar • " .. tostring(problem):sub(1,90))
-end
+if not pcall(refresh) then failed("mapa") end
+if not pcall(fitPanel) then removePanel() failed("painel") end
+if not pcall(startBombs) then failed("bomba") end
