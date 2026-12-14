@@ -1,28 +1,96 @@
--- CM Mapa Leve v2 | Visual local do cenário. Mesmo modo novamente restaura.
--- () ou ("liso") • ("pixelado") • ("status") • ("off")
+-- CM Mapa Leve v3 | Cores originais e acabamento liso nas peças fixas do mapa.
+-- Execute direto. Repita () para restaurar. ("liso") sempre liga.
+-- Opções adicionais ("pixelado"), ("status") e ("off").
 local request = ...
+local TAG = "[CM Mapa Leve v3] "
+local KEY = "__CM_MAPA_LEVE_V3"
 local mode = request == "pixelado" and "pixelado" or "liso"
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local TAG = "[CM Mapa Leve v2] "
-local KEY = "__CM_MAPA_LEVE_V2"
-local env = type(getgenv) == "function" and getgenv() or _G
+local env = _G
+if type(getgenv) == "function" then
+    local ok, result = pcall(getgenv)
+    if ok and type(result) == "table" then env = result end
+end
+
+-- Uma faixa temporária, sem capturar toques e sem depender do console.
+local latest = 0
+local function notice(message, attempt)
+    if not attempt then
+        latest = latest + 1
+        print(TAG .. message)
+    end
+    local shown = pcall(function()
+        local player = Players.LocalPlayer
+        local gui = player and player:FindFirstChildOfClass("PlayerGui")
+        assert(gui, "PlayerGui indisponível")
+        local id = "CM_ML3_Aviso"
+        local oldGui = gui:FindFirstChild(id)
+        if oldGui then oldGui:Destroy() end
+        local box = Instance.new("ScreenGui")
+        box.Name = id
+        box.DisplayOrder = 9000
+        box.ResetOnSpawn = false
+        local label = Instance.new("TextLabel")
+        label.AnchorPoint = Vector2.new(0.5, 0)
+        label.Position = UDim2.new(0.5, 0, 0, 8)
+        label.Size = UDim2.new(0.92, 0, 0, 60)
+        local bounds = Instance.new("UISizeConstraint")
+        bounds.MaxSize = Vector2.new(420,60)
+        bounds.Parent = label
+        label.BackgroundColor3 = Color3.fromRGB(19,23,32)
+        label.BackgroundTransparency = 0.07
+        label.BorderSizePixel = 0
+        label.TextColor3 = Color3.fromRGB(231,245,255)
+        label.TextSize = 14
+        label.Font = Enum.Font.GothamMedium
+        label.TextWrapped = true
+        label.Active = false
+        label.Text = "MAPA LEVE  v3   •   " .. message
+        label.Parent = box
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0,12)
+        corner.Parent = label
+        box.Parent = gui
+        game:GetService("Debris"):AddItem(box, 7)
+    end)
+    if not shown then
+        local sent = pcall(function()
+            game:GetService("StarterGui"):SetCore("SendNotification",
+                {Title="Mapa Leve v3", Text=message, Duration=7})
+        end)
+        -- Autoexec pode rodar antes da interface do jogador existir.
+        if not sent and (attempt or 0) < 8 then
+            local ticket = latest
+            task.delay(1, function()
+                if latest == ticket then notice(message, (attempt or 0) + 1) end
+            end)
+        end
+    end
+end
+
 local old = env[KEY]
 if request == "status" then
-    if old and old.report then old.report() else print(TAG .. "Desligado") end
+    if old and old.report then old.report() else notice("Desligado") end
     return
 end
-local v1 = env.__CM_MAPA_LEVE_V1
-if type(v1) == "table" and type(v1.stop) == "function" then v1.stop() end
-if old and old.stop then
-    old.stop()
-    if old.mode == mode then return end
+local toggleOff = old and old.mode == mode and request ~= "liso"
+for _, key in ipairs({"__CM_MAPA_LEVE_V1","__CM_MAPA_LEVE_V2",KEY}) do
+    local previous = env[key]
+    if type(previous) == "table" and type(previous.stop) == "function" then
+        local ok, why = pcall(previous.stop)
+        if not ok then warn(TAG .. "Ao encerrar a versão anterior | " .. tostring(why)) end
+    end
 end
-if request == "off" then return end
+if request == "off" or toggleOff then
+    if not old then notice("Desligado") end
+    return
+end
+notice("Iniciando • " .. mode)
 
 local state = {active = true, mode = mode}
 local connections, session = {}, nil
-local failures = 0
+local failures, firstError = 0, nil
 local pixelated
 pcall(function() pixelated = Enum.ResamplerMode.Pixelated end)
 local faces = {"TopSurface","BottomSurface","FrontSurface","BackSurface","LeftSurface","RightSurface"}
@@ -34,6 +102,7 @@ local function disconnect(list)
     for _, c in ipairs(list) do c:Disconnect() end
 end
 local function failed(key, why)
+    firstError = firstError or key
     failures = failures + 1
     if failures <= 3 then warn(TAG .. key .. " | " .. tostring(why)) end
 end
@@ -62,17 +131,52 @@ local function protected(node)
 end
 
 -- Nunca usa o Workspace inteiro como alternativa. Só contêineres de mapa.
-local names = {"Map", "CurrentMap", "ActiveMap", "GameMap", "Mapa", "Arena", "map"}
-local function findMap()
-    for _, name in ipairs(names) do
-        local root = workspace:FindFirstChild(name)
-        if root and (root:IsA("Model") or root:IsA("Folder") or root:IsA("BasePart"))
-            and not protected(root) then return root end
+local names = {"Map","CurrentMap","ActiveMap","GameMap","Mapa","Arena","map","MAP","BattleMap","MapModel"}
+local containers = {"World","Game","Maps","Round","GameWorld","MapHolder","MapContainer"}
+local function withinScene(node)
+    while node and node ~= workspace do
+        if protected(node) then return false end
+        node = node.Parent
     end
+    return node == workspace
+end
+local function inside(folder)
+    for _, name in ipairs(names) do
+        local root = folder:FindFirstChild(name)
+        if root and (root:IsA("Model") or root:IsA("Folder") or root:IsA("BasePart"))
+            and withinScene(root) then return root end
+    end
+end
+local function findMap()
+    local direct = inside(workspace)
+    if direct then return direct end
+    for _, name in ipairs(containers) do
+        local folder = workspace:FindFirstChild(name)
+        if folder and (folder:IsA("Model") or folder:IsA("Folder")) then
+            local map = inside(folder)
+            if map then return map end
+        end
+    end
+end
+-- Uma pista do local real do piso se a cena estiver organizada de outro jeito.
+-- A sondagem nunca autoriza editar um contêiner desconhecido.
+local function floorHint()
+    local ok, path = pcall(function()
+        local avatar = Players.LocalPlayer.Character
+        local anchor = avatar and avatar:FindFirstChild("HumanoidRootPart")
+        if not anchor then return end
+        local filter = RaycastParams.new()
+        filter.FilterType = Enum.RaycastFilterType.Exclude
+        filter.FilterDescendantsInstances = {avatar}
+        local hit = workspace:Raycast(anchor.Position, Vector3.new(0, -120, 0), filter)
+        if not hit or not withinScene(hit.Instance) then return end
+        return hit.Instance:GetFullName():sub(1,62)
+    end)
+    return ok and path or nil
 end
 local function hostFor(s, item)
     local root = s.map
-    if root.Parent ~= workspace then return end
+    if not root.Parent then return end
     local part = item:IsA("BasePart") and item or item.Parent
     if not part or not part:IsA("BasePart") or not part.Anchored
         or part:FindFirstChildOfClass("BillboardGui") then return end
@@ -83,7 +187,7 @@ local function hostFor(s, item)
         if protected(node) then return end
         node = node.Parent
     end
-    if node == root then return part end
+    if node == root and (node ~= part or not protected(part)) then return part end
 end
 
 -- O cliente pode devolver uma cópia de PhysicalProperties a cada leitura.
@@ -177,10 +281,32 @@ local function hideSkin(r)
     if ok and not skin.Parent then r.skin = skin else failed("SurfaceAppearance", err) end
 end
 
+local function retained(r)
+    for _, row in ipairs(r.undo) do
+        if not equal(row[1],r.obj[row[1]],row[3]) then return false end
+    end
+    if r.skin and (r.skin.Parent ~= nil or r.obj:FindFirstChildOfClass("SurfaceAppearance")) then return false end
+    return true
+end
+
 local function apply(s, item)
     local part = hostFor(s, item)
-    if not part then return end
+    if not part then
+        restore(s, item)
+        return
+    end
+    s.checked[part] = true
     local r = s.edits[item]
+    if r and s.verifying and not s.retried[item] and (not retained(r)
+        or (mode == "liso" and item == part and part.Transparency < 1
+            and (part.Material ~= Enum.Material.SmoothPlastic or part.MaterialVariant ~= ""))) then
+        s.retried[item] = true
+        -- O mapa mudou após a primeira escrita. Restaura o que ainda era
+        -- nosso e guarda os novos valores do jogo antes da segunda tentativa.
+        restore(s, item)
+        s.reapplied = s.reapplied + 1
+        r = nil
+    end
     if r then
         if mode == "liso" and item:IsA("MeshPart") then hideSkin(r) end
         return
@@ -214,26 +340,44 @@ end
 
 function state.report()
     local s = session
-    if not s then print(TAG .. "Aguardando Workspace.Map ou outro mapa reconhecido") return end
-    local n = {imagens = 0, malhas = 0, faces = 0, brilho = 0}
-    local seen, parts, materials, skins = {}, 0, 0, 0
-    for _, r in pairs(s.edits) do
-        if not seen[r.part] then
-            parts = parts + 1
-            seen[r.part] = true
-        end
-        if r.skin then skins = skins + 1 end
-        local mat = false
-        for _, row in ipairs(r.undo) do
-            if row[4] then n[row[4]] = n[row[4]] + 1 end
-            if row[1] == "Material" or row[1] == "MaterialVariant" then mat = true end
-        end
-        if mat then materials = materials + 1 end
+    if not s or not s.map.Parent then
+        local hint = floorHint()
+        notice("Aguardando mapa" .. (hint and ("\nPiso • " .. hint) or " • entre na rodada"))
+        return
     end
-    print(TAG .. mode .. " | Workspace." .. s.map.Name .. " | peças alteradas=" .. parts
-        .. " materiais=" .. materials .. " imagens=" .. n.imagens .. " malhas=" .. n.malhas
-        .. " PBR=" .. skins .. " faces=" .. n.faces .. " reflexos=" .. n.brilho .. " erros=" .. failures)
-    if not next(s.edits) then print(TAG .. "Sem alterações aplicáveis neste mapa por enquanto.") end
+    local count, materials, images, touched, lost = 0, 0, 0, 0, 0
+    local seen = {}
+    for part in pairs(s.checked) do
+        if part.Parent and hostFor(s,part) then count = count + 1 end
+    end
+    for _, r in pairs(s.edits) do
+        local ok, kept = pcall(retained, r)
+        if ok and kept then
+            if not seen[r.part] then
+                seen[r.part] = true
+                touched = touched + 1
+            end
+            if r.skin then images = images + 1 end
+            local mat = false
+            for _, row in ipairs(r.undo) do
+                if row[4] == "imagens" or row[4] == "malhas" then images = images + 1 end
+                if row[1] == "Material" or row[1] == "MaterialVariant" then mat = true end
+            end
+            if mat then materials = materials + 1 end
+        else
+            lost = lost + 1
+        end
+    end
+    local place = s.map.Parent == workspace and "Workspace." .. s.map.Name
+        or "Workspace." .. s.map.Parent.Name .. "." .. s.map.Name
+    local label = mode == "liso" and "Liso" or "Pixelado"
+    if count == 0 and touched == 0 then label = "Sem peças elegíveis"
+    elseif touched == 0 and failures == 0 and lost == 0 then label = "Sem textura a alterar"
+    elseif lost > 0 then label = "Mudanças desfeitas pelo jogo"
+    elseif failures > 0 then label = "Falha em " .. (firstError or "aplicar") end
+    notice(label .. " • " .. place .. "\n" .. touched .. "/" .. count
+        .. " peças alteradas • " .. images .. " imagens • " .. failures .. " erros")
+    print(TAG .. "materiais=" .. materials .. " reaplicados=" .. s.reapplied .. " revertidos=" .. lost)
 end
 
 local function closeMap()
@@ -250,7 +394,7 @@ local function refresh()
     if session and session.map == map then return end
     closeMap()
     if not map then state.report() return end
-    local s = {map = map, edits = {}, links = {}}
+    local s = {map = map, edits = {}, links = {}, checked = setmetatable({}, {__mode="k"}), reapplied = 0}
     session = s
     local queue, queued, busy = {}, {}, false
     local function drain()
@@ -264,8 +408,14 @@ local function refresh()
             i = i + 1
         end
         queue, queued, busy = {}, {}, false
-        if session == s and (not s.reported or (not s.hadChanges and next(s.edits))) then
+        if session ~= s then return end
+        if s.verifying then
+            s.verifying = false
+            s.retried = nil
+            s.confirm = 0.6
+        elseif not s.reported or (not s.hadChanges and next(s.edits)) then
             s.reported, s.hadChanges = true, next(s.edits) ~= nil
+            s.verify = 1.25
             state.report()
         end
     end
@@ -285,7 +435,20 @@ local function refresh()
         queue[#queue + 1] = obj
         if not busy then busy = true task.defer(drain) end
     end
-    listen(s.links, map.DescendantRemoving, function(item) restore(s, item) end)
+    -- Uma segunda passagem curta cobre a carga tardia de material/Anchored.
+    -- Não percorre o mapa continuamente e não disputa alterações a cada frame.
+    function s.verifyMap()
+        if busy then s.verify = 0.25 return end
+        s.verifying = true
+        s.retried = {}
+        enqueue(map)
+        for _, obj in ipairs(map:GetDescendants()) do enqueue(obj) end
+        if not busy then s.verifying = false state.report() end
+    end
+    listen(s.links, map.DescendantRemoving, function(item)
+        s.checked[item] = nil
+        restore(s, item)
+    end)
     listen(s.links, map.DescendantAdded, function(item)
         if session ~= s then return end
         local parent = item.Parent
@@ -299,9 +462,10 @@ local function refresh()
         enqueue(item)
     end)
     listen(s.links, map:GetPropertyChangedSignal("Name"), refresh)
+    listen(s.links, map.AncestryChanged, refresh)
     enqueue(map)
     for _, obj in ipairs(map:GetDescendants()) do enqueue(obj) end
-    if not busy then print(TAG .. "Aguardando peças em Workspace." .. map.Name) end
+    if not busy then notice("Aguardando peças • " .. map.Name) end
 end
 
 function state.stop()
@@ -310,24 +474,37 @@ function state.stop()
     disconnect(connections)
     closeMap()
     if env[KEY] == state then env[KEY] = nil end
-    print(TAG .. "Desligado | restauração concluída | erros=" .. failures)
+    notice("Desligado • erros registrados " .. failures)
 end
 
-env[KEY] = state
-print(TAG .. "Ligado | " .. mode)
+local stored = pcall(function() env[KEY] = state end)
+if not stored then notice("Não foi possível guardar o estado local") return end
 listen(connections, workspace.ChildRemoved, function(obj)
     if session and obj == session.map then refresh() end
 end)
 listen(connections, workspace.ChildAdded, function(obj)
     for _, name in ipairs(names) do if obj.Name == name then refresh() return end end
+    for _, name in ipairs(containers) do if obj.Name == name then refresh() return end end
 end)
 -- Alguns mapas recebem o nome definitivo após serem inseridos.
 local elapsed = 0
 listen(connections, RunService.Heartbeat, function(dt)
-    if session and session.map.Name == "Map" then return end
+    local s = session
+    if s and s.verify then
+        s.verify = s.verify - dt
+        if s.verify <= 0 then s.verify = nil s.verifyMap() end
+    elseif s and s.confirm then
+        s.confirm = s.confirm - dt
+        if s.confirm <= 0 then s.confirm = nil state.report() end
+    end
+    if s and s.map.Parent == workspace and s.map.Name == "Map" then return end
     elapsed = elapsed + dt
     if elapsed < 1.5 then return end
     elapsed = 0
     if findMap() then refresh() end
 end)
-refresh()
+local success, problem = pcall(refresh)
+if not success then
+    state.stop()
+    notice("Erro ao iniciar • " .. tostring(problem):sub(1,90))
+end
