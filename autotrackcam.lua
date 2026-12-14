@@ -1,6 +1,6 @@
 -- Camera Track Mobile / Custom Minigames
 -- O movimento do boneco permanece totalmente livre pelo controle nativo.
--- A camera acompanha o bot e pode ser ajustada sem limite horizontal.
+-- Com Track On, a camera acompanha o jogador mais proximo e permite giro horizontal livre.
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -10,7 +10,6 @@ local RunService = game:GetService("RunService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
-local Backpack = LocalPlayer:WaitForChild("Backpack")
 
 local GLOBAL_STATE_NAME = "__cm_camera_track_mobile"
 local SCREEN_GUI_NAME = "CMCameraTrackMobile"
@@ -109,7 +108,6 @@ local SHARP_TURN_MAX_DURATION_MAX = 0.78
 local SHARP_TURN_COOLDOWN = 0.42
 local CHARACTER_TURN_SMOOTH_SPEED = 10
 local TARGET_UPDATE_INTERVAL = 0.12
-local BOMB_CHECK_INTERVAL = 0.08
 local CACHE_REFRESH_INTERVAL = 1
 local DRAG_HOLD_TIME = 0.5
 local BUTTON_DOUBLE_TAP_WINDOW = 0.28
@@ -136,28 +134,6 @@ local function getBiasedTrackDistance()
 	return MIN_STOP_DISTANCE
 		+ ((MAX_STOP_DISTANCE - MIN_STOP_DISTANCE) * biasedSample)
 end
-
-local BOMB_NAME_HINTS = {
-	"bomb",
-	"bomba",
-	"tnt",
-	"explosive",
-	"hotpotato",
-	"hot potato",
-}
-
-local BOMB_ATTRIBUTE_HINTS = {
-	"HasBomb",
-	"hasBomb",
-	"Bomb",
-	"bomb",
-	"HoldingBomb",
-	"holdingBomb",
-	"IsBombHolder",
-	"isBombHolder",
-	"HasTheBomb",
-	"hasTheBomb",
-}
 
 local environment = _G
 pcall(function()
@@ -198,11 +174,6 @@ local state = {
 	alive = true,
 	enabled = false,
 	buttonHidden = false,
-	hasBomb = false,
-	bombObserved = false,
-	bombReceiveAllowed = false,
-	bombReceiveCycle = 0,
-	bombConnections = {},
 	movementLocked = false,
 	connections = {},
 	candidates = {},
@@ -493,207 +464,6 @@ local function getNearestPlayerCharacter()
 	end
 
 	return nearestModel
-end
-
-local function nameSuggestsBomb(name)
-	local loweredName = string.lower(tostring(name or ""))
-	for _, hint in ipairs(BOMB_NAME_HINTS) do
-		if string.find(loweredName, hint, 1, true) then
-			return true
-		end
-	end
-	return false
-end
-
-local function hasBombAttribute(instance)
-	if not instance then
-		return false
-	end
-
-	for _, attributeName in ipairs(BOMB_ATTRIBUTE_HINTS) do
-		local value = instance:GetAttribute(attributeName)
-		local loweredValue = type(value) == "string" and string.lower(value) or nil
-		if value == true
-			or value == 1
-			or value == LocalPlayer
-			or value == LocalPlayer.Name
-			or value == LocalPlayer.UserId
-			or loweredValue == "true" then
-			return true
-		end
-	end
-
-	return false
-end
-
-local function containerHasBomb(container)
-	if not container then
-		return false
-	end
-
-	if hasBombAttribute(container) then
-		return true
-	end
-
-	for _, descendant in ipairs(container:GetDescendants()) do
-		if hasBombAttribute(descendant) then
-			return true
-		end
-
-		if nameSuggestsBomb(descendant.Name) then
-			if descendant:IsA("Tool")
-				or descendant:IsA("Accessory")
-				or descendant:IsA("Model")
-				or descendant:IsA("BasePart")
-				or descendant:IsA("BoolValue")
-				or descendant:IsA("ObjectValue")
-				or descendant:IsA("StringValue") then
-				local disabledBool = descendant:IsA("BoolValue") and descendant.Value == false
-				if not disabledBool then
-					return true
-				end
-			end
-		end
-	end
-
-	return false
-end
-
-local function directPlayerValueHasBomb()
-	for _, child in ipairs(LocalPlayer:GetChildren()) do
-		if nameSuggestsBomb(child.Name) then
-			if child:IsA("BoolValue") and child.Value then
-				return true
-			elseif child:IsA("ObjectValue") then
-				if child.Value == LocalPlayer or child.Value == LocalPlayer.Character then
-					return true
-				end
-			elseif child:IsA("StringValue") then
-				local value = string.lower(child.Value)
-				if value == string.lower(LocalPlayer.Name) or value == "true" then
-					return true
-				end
-			elseif child:IsA("IntValue") or child:IsA("NumberValue") then
-				if child.Value == 1 or child.Value == LocalPlayer.UserId then
-					return true
-				end
-			end
-		end
-	end
-
-	return false
-end
-
-local function playerHasBomb()
-	local character = LocalPlayer.Character
-	return hasBombAttribute(LocalPlayer)
-		or directPlayerValueHasBomb()
-		or containerHasBomb(character)
-		or containerHasBomb(LocalPlayer:FindFirstChildOfClass("Backpack") or Backpack)
-end
-
-local function findOwnedBombObject()
-    local containers = {}
-    if LocalPlayer.Character then table.insert(containers, LocalPlayer.Character) end
-    local bag = LocalPlayer:FindFirstChildOfClass("Backpack")
-    if bag then table.insert(containers, bag) end
-    for _, container in ipairs(containers) do
-        for _, object in ipairs(container:GetDescendants()) do
-            if nameSuggestsBomb(object.Name)
-                and (object:IsA("Tool") or object:IsA("Accessory") or object:IsA("Model") or object:IsA("BasePart")) then
-                return object:FindFirstAncestorOfClass("Tool")
-                    or object:FindFirstAncestorOfClass("Accessory") or object
-            end
-        end
-    end
-end
-
-local function parseBombCounter(text, requireDecimal)
-    if type(text) ~= "string" then return nil end
-    local clean = text:gsub("<[^>]*>", ""):gsub(",", "."):match("^%s*(.-)%s*$")
-    local number = clean:match("^(%d+%.?%d*)%s*[sS]?$" )
-    if not number or requireDecimal and not number:find(".", 1, true) then return nil end
-    local value = tonumber(number)
-    if value and value >= 0 and value <= 600 then return value end
-end
-
-local function readBombCounter(bomb)
-    local character = LocalPlayer.Character
-    local seen, best, bestRank, bestPath, ambiguous = {}, nil, 0, nil, false
-    local scopes = {PlayerGui}
-    if bomb then table.insert(scopes, bomb) end
-    if character then table.insert(scopes, character) end
-    for _, scope in ipairs(scopes) do
-        for _, gui in ipairs(scope:GetDescendants()) do
-            if gui:IsA("BillboardGui") and not seen[gui] and gui.Enabled then
-                seen[gui] = true
-                local adornee = gui.Adornee
-                local related = bomb and (gui:IsDescendantOf(bomb)
-                    or adornee and (adornee == bomb or adornee:IsDescendantOf(bomb)))
-                local ownBillboard = character and (gui:IsDescendantOf(character)
-                    or adornee and (adornee == character or adornee:IsDescendantOf(character)))
-                if related or ownBillboard then
-                    for _, label in ipairs(gui:GetDescendants()) do
-                        if label:IsA("TextLabel") or label:IsA("TextButton") then
-                            local visible, ancestor = true, label
-                            while ancestor and ancestor ~= gui do
-                                if ancestor:IsA("GuiObject") and not ancestor.Visible then visible = false break end
-                                ancestor = ancestor.Parent
-                            end
-                            if visible then
-                                local value = parseBombCounter(label.Text, not related)
-                                if value then
-                                    local rank = related and 3 or 1
-                                    local hint = string.lower(label.Name .. " " .. gui.Name)
-                                    if hint:find("timer", 1, true) or hint:find("count", 1, true)
-                                        or hint:find("tempo", 1, true) then rank = rank + 1 end
-                                    if rank > bestRank then
-                                        best, bestRank, bestPath, ambiguous = value, rank, label:GetFullName(), false
-                                    elseif rank == bestRank and (math.abs(value - best) > 0.015
-                                        or (value < 3) ~= (best < 3)) then
-                                        ambiguous = true
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    end
-    if ambiguous then return nil, "contador ambiguo" end
-    return best, bestPath or "contador nao encontrado"
-end
-
-local function refreshBombReception(baseline)
-    if not state.alive then return end
-    local owns = LocalPlayer.Character ~= state.bombRemovingCharacter and playerHasBomb() or false
-    state.hasBomb = owns
-    if baseline then
-        state.bombObserved = owns
-        state.bombReceiveAllowed = false
-        state.bombReceiveTime = nil
-        state.bombCounterSource = nil
-        return
-    end
-    if owns == state.bombObserved then return end
-    state.bombObserved = owns
-    state.bombReceiveAllowed = false
-    state.bombReceiveTime = nil
-    state.bombCounterSource = nil
-    if owns then
-        state.bombReceiveCycle = state.bombReceiveCycle + 1
-        local value, source = readBombCounter(findOwnedBombObject())
-        state.bombReceiveTime = value
-        state.bombCounterSource = source
-        -- This decision is frozen for this possession. Never retry when its timer decreases.
-        state.bombReceiveAllowed = state.enabled and value ~= nil and value >= 0 and value < 3
-        local reason = not state.enabled and "recebida com Track OFF"
-            or value == nil and source or value >= 3 and "recebida em 3.00 ou acima" or "recebida abaixo de 3.00"
-        warn(string.format("[CM Camera Track] Bomba #%d | recebida=%s | %s | %s",
-            state.bombReceiveCycle, value and string.format("%.2f", value) or "NA",
-            state.bombReceiveAllowed and "LIBERADA" or "BLOQUEADA", reason))
-    end
 end
 
 local function restoreCharacterFacing()
@@ -1460,7 +1230,6 @@ local function movementStep(deltaTime)
 	if not state.alive then
 		return
 	end
-	refreshBombReception(false)
 
 	if not state.enabled then
 		releaseTrackingControl()
@@ -1501,11 +1270,6 @@ local function movementStep(deltaTime)
 	local currentTime = os.clock()
 	if targetTeleported(targetRoot, currentTime, deltaTime) then
 		beginBotSequence(state.target, targetRoot, true)
-		return
-	end
-
-	if not state.hasBomb or not state.bombReceiveAllowed then
-		releaseTrackingControl()
 		return
 	end
 
@@ -1552,40 +1316,6 @@ local function movementStep(deltaTime)
 		state.botSequenceLastPhysicsVelocity = targetRoot.AssemblyLinearVelocity
 	end
 end
-
-local function bindBombContainers()
-    local character = LocalPlayer.Character
-    local bag = LocalPlayer:FindFirstChildOfClass("Backpack")
-    if state.bombWatchCharacter == character and state.bombWatchBackpack == bag then return end
-    for _, connection in ipairs(state.bombConnections) do connection:Disconnect() end
-    state.bombConnections = {}
-    state.bombWatchCharacter, state.bombWatchBackpack = character, bag
-    local function watch(signal)
-        table.insert(state.bombConnections, signal:Connect(function()
-            if state.alive then refreshBombReception(false) end
-        end))
-    end
-    local containers = {}
-    if character then table.insert(containers, character) end
-    if bag then table.insert(containers, bag) end
-    for _, container in ipairs(containers) do
-        watch(container.ChildAdded)
-        watch(container.ChildRemoved)
-        watch(container.DescendantAdded)
-        watch(container.DescendantRemoving)
-        watch(container.AttributeChanged)
-    end
-end
-
-connect(LocalPlayer.AttributeChanged, function()
-    refreshBombReception(false)
-end)
-connect(LocalPlayer.CharacterRemoving, function(character)
-    state.bombRemovingCharacter = character
-    refreshBombReception(false)
-    releaseTrackingControl()
-end)
-
 
 local function updateButtonText()
 	MobileButton.Text = state.enabled and "Track On" or "Track Off"
@@ -1637,11 +1367,9 @@ local function toggleTrack()
 		state.cameraEngageStartForward = nil
 		state.cameraLastOutputForward = nil
 		state.trackingActiveLastFrame = false
-		refreshBombReception(false)
 		refreshCandidateCache()
 		updateTarget(false)
 	else
-		state.hasBomb = false
 		state.target = nil
 		resetBotSequenceState()
 		state.distanceElapsed = 0
@@ -1851,10 +1579,6 @@ connect(workspace.DescendantRemoving, function(descendant)
 end)
 
 connect(LocalPlayer.CharacterAdded, function()
-	state.bombRemovingCharacter = nil
-	bindBombContainers()
-	refreshBombReception(true)
-	state.hasBomb = false
 	state.target = nil
 	resetBotSequenceState()
 	state.distanceElapsed = 0
@@ -1865,10 +1589,9 @@ local targetElapsed = 0
 local cacheElapsed = 0
 
 connect(RunService.Heartbeat, function(deltaTime)
-	if not state.alive then return end
-	bindBombContainers()
-	refreshBombReception(false)
-	if not state.enabled then return end
+	if not state.alive or not state.enabled then
+		return
+	end
 
 	targetElapsed = targetElapsed + deltaTime
 	cacheElapsed = cacheElapsed + deltaTime
@@ -1891,7 +1614,6 @@ function state.cleanup()
 
 	state.alive = false
 	state.enabled = false
-	state.hasBomb = false
 	state.target = nil
 	resetBotSequenceState()
 	state.distanceElapsed = 0
@@ -1907,9 +1629,6 @@ function state.cleanup()
 		end)
 	end
 	state.connections = {}
-	for _, connection in ipairs(state.bombConnections) do connection:Disconnect() end
-	state.bombConnections = {}
-	state.bombReceiveAllowed = false
 
 	if ScreenGui then
 		ScreenGui:Destroy()
@@ -1925,8 +1644,6 @@ function state.cleanup()
 	end
 end
 
-bindBombContainers()
-refreshBombReception(true)
 refreshCandidateCache()
 RunService:BindToRenderStep(MOVE_BIND_NAME, Enum.RenderPriority.Last.Value, movementStep)
-warn("[CM Camera Track RECEBIMENTO v1] So recebe abaixo de 3.00 com Track ON; decisao fixa por posse; toque duplo oculta/mostra.")
+warn("[CM Camera Track Livre v1] Track Off | 1 toque liga ou desliga | 2 toques ocultam ou mostram o botao")
