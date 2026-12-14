@@ -1,4 +1,4 @@
--- Camera Track Mobile / Custom Minigames | Mao v2
+-- Camera Track Mobile / Custom Minigames | Assist v3
 -- 1 toque liga ou desliga. 2 toques ocultam ou mostram. Segure para arrastar.
 -- A câmera só atua enquanto a bomba estiver equipada. Sem condição de tempo.
 
@@ -13,23 +13,17 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 local GLOBAL_STATE_NAME = "__cm_camera_track_mobile"
 local SCREEN_GUI_NAME = "CMCameraTrackMobile"
 local MOVE_BIND_NAME = "CM_CameraTrackMovement_" .. tostring(LocalPlayer.UserId)
-local TAG = "[CM Camera Track Mao v2] "
+local TAG = "[CM Camera Track Assist v3] "
 
-local TRACK_HORIZONTAL_OFFSET_DEGREES = 45
-local CAMERA_INPUT_NOISE_THRESHOLD_DEGREES = 0.01
-local CAMERA_MIN_HORIZONTAL_RADIUS = 0.08
-local CAMERA_CLOSE_TARGET_RADIUS = 2.25
-local CAMERA_CLOSE_DIRECTION_SMOOTH_SPEED = 12
-local CAMERA_CLOSE_DIRECTION_SETTLE_DEGREES = 0.5
-local CAMERA_ENGAGE_DURATION_MIN = 0.18
-local CAMERA_ENGAGE_DURATION_MAX = 0.28
-local CAMERA_ENGAGE_SLOW_CHANCE = 0.3
-local CAMERA_ENGAGE_FAST_DURATION_MIN = 0.04
-local CAMERA_ENGAGE_FAST_DURATION_MAX = 0.1
-local CAMERA_ENGAGE_FAST_BIAS_POWER = 2.2
+-- Frações da largura da tela, medidas do centro para cada lado.
+local START_HALF_WIDTH = 0.14
+local STOP_HALF_WIDTH = 0.075
+local MAX_TURN_SPEED = math.rad(1080)
+local RESPONSE = 32
+local RELEASE_GRACE = 0.022
+local MANUAL_LOOK_DOT = math.cos(math.rad(0.16))
 local DRAG_HOLD_TIME = 0.5
 local BUTTON_DOUBLE_TAP_WINDOW = 0.28
-local RandomGenerator = Random.new()
 
 local environment = _G
 pcall(function()
@@ -47,9 +41,7 @@ if oldGui then oldGui:Destroy() end
 
 local state = {
     alive = true, enabled = false, buttonHidden = false, connections = {},
-    cameraRequestedOffsetDegrees = 0, cameraAppliedOffsetDegrees = 0,
-    cameraEngageActive = false, cameraEngageElapsed = 0,
-    cameraCloseDirectionRecovery = false, nextSearch = 0,
+    correcting = false, freeUntil = 0, nextSearch = 0,
 }
 environment[GLOBAL_STATE_NAME] = state
 
@@ -154,138 +146,137 @@ local function nearest(localRoot)
     return bestPlayer, bestRoot
 end
 
-local function getCameraEngageDuration()
-    if RandomGenerator:NextNumber(0, 1) < CAMERA_ENGAGE_SLOW_CHANCE then
-        return RandomGenerator:NextNumber(CAMERA_ENGAGE_DURATION_MIN, CAMERA_ENGAGE_DURATION_MAX)
-    end
-    local sample = RandomGenerator:NextNumber(0, 1)
-    local biasedSample = sample ^ CAMERA_ENGAGE_FAST_BIAS_POWER
-    return CAMERA_ENGAGE_FAST_DURATION_MIN
-        + ((CAMERA_ENGAGE_FAST_DURATION_MAX - CAMERA_ENGAGE_FAST_DURATION_MIN) * biasedSample)
+-- O toque tem prioridade. Um arraste de câmera suspende a correção até
+-- soltar o dedo. O joystick e o botão Track continuam independentes.
+local activeInput
+local touches = {}
+local function cancelTurn()
+    state.correcting = false
+    state.turnSign = nil
 end
 
-local function getSmoothAlpha(speed, deltaTime)
-    return 1 - math.exp(-speed * math.max(deltaTime or 0, 0))
-end
-
-local function getSmoothStep(progress)
-    local clamped = math.clamp(progress, 0, 1)
-    return clamped * clamped * (3 - (2 * clamped))
-end
-
-local function rotateHorizontalLeft(direction, degrees)
-    return CFrame.fromAxisAngle(Vector3.new(0, 1, 0), math.rad(degrees)):VectorToWorldSpace(direction)
-end
-
-local function getHorizontalUnit(direction)
-    local horizontal = Vector3.new(direction.X, 0, direction.Z)
-    if horizontal.Magnitude <= 0.001 then return nil end
-    return horizontal.Unit
-end
-
-local function getSignedHorizontalAngle(fromDirection, toDirection)
-    local fromHorizontal = getHorizontalUnit(fromDirection)
-    local toHorizontal = getHorizontalUnit(toDirection)
-    if not fromHorizontal or not toHorizontal then return 0 end
-    local dot = math.clamp(fromHorizontal:Dot(toHorizontal), -1, 1)
-    local crossY = fromHorizontal:Cross(toHorizontal).Y
-    return math.deg(math.atan2(crossY, dot))
-end
-
-local function resetCamera(engage)
-    state.cameraEngageActive = engage
-    state.cameraEngageElapsed = 0
-    state.cameraEngageStartCFrame = nil
-    state.cameraEngageStartForward = nil
-    state.cameraLastOutputForward = nil
-    state.cameraTrackedTargetDirection = nil
-    state.cameraCloseDirectionRecovery = false
-    if engage then state.cameraEngageDuration = getCameraEngageDuration() end
+local function resetCamera()
+    cancelTurn()
+    state.lastCamera = nil
+    state.lastLook = nil
 end
 
 local function release()
     if state.item and state.enabled then print(TAG .. "Câmera livre | aguardando bomba equipada") end
     state.item, state.character, state.target, state.targetRoot = nil, nil, nil, nil
-    state.lastTargetPosition, state.lastCamera = nil, nil
     state.nextSearch = 0
-    state.cameraRequestedOffsetDegrees = 0
-    state.cameraAppliedOffsetDegrees = 0
-    resetCamera(false)
+    resetCamera()
 end
 
--- Mesma órbita e curva de aproximação do Track. A direção vem das raízes,
--- com zoom e altura da câmera nativa, sem comandar o movimento do personagem.
-local function updateTrackingCamera(localRoot, targetRoot, _aimPosition, deltaTime)
+local function manualCameraInput()
+    cancelTurn()
+    state.freeUntil = os.clock() + RELEASE_GRACE
+end
+
+connect(UserInputService.InputBegan, function(input, processed)
+    if processed or input.UserInputType ~= Enum.UserInputType.Touch or input == activeInput then return end
     local camera = workspace.CurrentCamera
     if not camera then return end
+    local pos, view = input.Position, camera.ViewportSize
+    if pos.X < view.X * 0.45 and pos.Y > view.Y * 0.42 then return end
+    touches[input] = {origin = pos, dragging = false}
+end)
 
-    local offset = targetRoot.Position - localRoot.Position
-    local horizontalOffset = Vector3.new(offset.X, 0, offset.Z)
-    local horizontalDistance = horizontalOffset.Magnitude
-    local rawTargetDirection = horizontalDistance > 0.001 and horizontalOffset.Unit or nil
-    local towardTarget = rawTargetDirection or state.cameraTrackedTargetDirection
-    if not towardTarget then return end
+connect(UserInputService.InputChanged, function(input)
+    local touch = touches[input]
+    if not touch or input == activeInput then return end
+    if not touch.dragging and (input.Position - touch.origin).Magnitude >= 3 then
+        touch.dragging = true
+        manualCameraInput()
+    end
+end)
 
-    if rawTargetDirection then
-        local trackedDirection = state.cameraTrackedTargetDirection or rawTargetDirection
-        local directionError = getSignedHorizontalAngle(trackedDirection, rawTargetDirection)
-        local smoothCloseDirection = horizontalDistance <= CAMERA_CLOSE_TARGET_RADIUS
-            or state.cameraCloseDirectionRecovery
-        if smoothCloseDirection then
-            local directionAlpha = getSmoothAlpha(CAMERA_CLOSE_DIRECTION_SMOOTH_SPEED, deltaTime)
-            towardTarget = rotateHorizontalLeft(trackedDirection, directionError * directionAlpha)
-            state.cameraCloseDirectionRecovery = horizontalDistance <= CAMERA_CLOSE_TARGET_RADIUS
-                or math.abs(directionError) > CAMERA_CLOSE_DIRECTION_SETTLE_DEGREES
-        else
-            towardTarget = rawTargetDirection
-            state.cameraCloseDirectionRecovery = false
-        end
-        state.cameraTrackedTargetDirection = towardTarget
-    else
-        state.cameraCloseDirectionRecovery = true
+connect(UserInputService.InputEnded, function(input)
+    local touch = touches[input]
+    if touch and touch.dragging then manualCameraInput() end
+    touches[input] = nil
+end)
+
+connect(UserInputService.WindowFocusReleased, function()
+    touches = {}
+    resetCamera()
+end)
+
+local function fingerDragging()
+    for _, touch in pairs(touches) do
+        if touch.dragging then return true end
+    end
+    return false
+end
+
+local function horizontal(v)
+    return Vector3.new(v.X, 0, v.Z)
+end
+
+local function updateTrackingCamera(localRoot, targetRoot, dt)
+    local camera = workspace.CurrentCamera
+    if not camera then resetCamera() return end
+    if state.lastCamera ~= camera then
+        resetCamera()
+        state.lastCamera = camera
     end
 
-    local focus = camera.Focus.Position
-    local defaultForward = getHorizontalUnit(focus - camera.CFrame.Position)
-    if state.cameraLastOutputForward and defaultForward then
-        local inputDeltaDegrees = getSignedHorizontalAngle(state.cameraLastOutputForward, defaultForward)
-        if math.abs(inputDeltaDegrees) >= CAMERA_INPUT_NOISE_THRESHOLD_DEGREES then
-            state.cameraRequestedOffsetDegrees = state.cameraRequestedOffsetDegrees + inputDeltaDegrees
-        end
+    local cf = camera.CFrame
+    local look = cf.LookVector
+    -- Leitura após a câmera nativa. Compara com a última saída, incluindo
+    -- nossa própria curva, para não interpretar a assistência como um flick.
+    local previousLook = state.lastLook
+    state.lastLook = look
+    if previousLook and previousLook:Dot(look) < MANUAL_LOOK_DOT then
+        manualCameraInput()
     end
-
-    local manualOffset = state.cameraRequestedOffsetDegrees
-    state.cameraAppliedOffsetDegrees = manualOffset
-    local trackAngle = TRACK_HORIZONTAL_OFFSET_DEGREES + manualOffset
-    local forward = rotateHorizontalLeft(towardTarget, trackAngle)
-    local cameraOffset = camera.CFrame.Position - focus
-    local verticalOffset = cameraOffset.Y
-    local horizontalRadius = Vector3.new(cameraOffset.X, 0, cameraOffset.Z).Magnitude
-    if horizontalRadius <= CAMERA_MIN_HORIZONTAL_RADIUS then
-        state.cameraLastOutputForward = nil
+    if fingerDragging() or os.clock() < state.freeUntil then
+        cancelTurn()
         return
     end
 
-    if state.cameraEngageActive then
-        if not state.cameraEngageStartCFrame then
-            state.cameraEngageStartCFrame = camera.CFrame
-            state.cameraEngageStartForward = defaultForward or forward
-        end
-        state.cameraEngageElapsed = state.cameraEngageElapsed + deltaTime
-        local progress = state.cameraEngageElapsed / math.max(state.cameraEngageDuration, 0.001)
-        local startForward = state.cameraEngageStartForward or forward
-        local engageTurnDegrees = getSignedHorizontalAngle(startForward, forward)
-        forward = rotateHorizontalLeft(startForward, engageTurnDegrees * getSmoothStep(progress))
-        if progress >= 1 then
-            state.cameraEngageActive = false
-            state.cameraEngageStartCFrame = nil
-            state.cameraEngageStartForward = nil
-        end
+    local width = camera.ViewportSize.X
+    local goal = targetRoot.Position
+    if width < 1 or horizontal(goal - localRoot.Position).Magnitude < 0.35 then
+        cancelTurn()
+        return
     end
 
-    local position = focus - (forward * horizontalRadius) + Vector3.new(0, verticalOffset, 0)
-    camera.CFrame = CFrame.lookAt(position, focus, Vector3.new(0, 1, 0))
-    state.cameraLastOutputForward = getHorizontalUnit(focus - camera.CFrame.Position)
+    -- Só o eixo horizontal participa. A faixa menor encerra a correção
+    -- antes do centro. Para iniciar outra, o alvo precisa sair da faixa maior.
+    local point = camera:WorldToViewportPoint(goal)
+    local band = state.correcting and STOP_HALF_WIDTH or START_HALF_WIDTH
+    if point.Z > 0 and math.abs(point.X / width - 0.5) <= band then
+        cancelTurn()
+        return
+    end
+
+    -- Em terceira pessoa gira a órbita. Em primeira pessoa gira no lugar.
+    local pivot = camera.Focus.Position
+    if (cf.Position - pivot).Magnitude < 0.85 then pivot = cf.Position end
+    local from = horizontal(look)
+    local to = horizontal(goal - pivot)
+    if from.Magnitude < 0.01 or to.Magnitude < 0.05 then
+        cancelTurn()
+        return
+    end
+
+    -- Caminho angular mais curto, sem restringir o giro manual.
+    local angle = math.atan2(from:Cross(to).Y, from:Dot(to))
+    if math.abs(angle) < 0.0001 then cancelTurn() return end
+    if state.turnSign and math.abs(angle) > math.rad(177) and angle * state.turnSign < 0 then
+        angle = angle + state.turnSign * 2 * math.pi
+    end
+    local elapsed = math.clamp(dt, 0, 0.05)
+    if elapsed <= 0 then return end
+    local limit = MAX_TURN_SPEED * elapsed
+    local turn = math.clamp(angle * (1 - math.exp(-RESPONSE * elapsed)), -limit, limit)
+    local rotation = CFrame.fromAxisAngle(Vector3.new(0, 1, 0), turn)
+    local result = CFrame.new(pivot) * rotation * (cf - pivot)
+    camera.CFrame = result
+    state.lastLook = result.LookVector
+    state.correcting = true
+    state.turnSign = turn < 0 and -1 or 1
 end
 
 local function movementStep(dt)
@@ -313,9 +304,9 @@ local function movementStep(dt)
     local targetRoot = target and target.Parent == Players and livingRoot(target.Character)
     if not targetRoot or targetRoot ~= state.targetRoot then
         if state.target then
-            state.target, state.targetRoot, state.lastTargetPosition = nil, nil, nil
+            state.target, state.targetRoot = nil, nil
             state.nextSearch = 0
-            resetCamera(false)
+            resetCamera()
         end
         local now = os.clock()
         if now < state.nextSearch then return end
@@ -325,20 +316,11 @@ local function movementStep(dt)
             return
         end
         state.target, state.targetRoot = target, targetRoot
-        state.lastTargetPosition = nil
+        resetCamera()
         print(TAG .. "Alvo | " .. target.Name)
     end
 
-    -- Não pausa o acompanhamento entre amostras de rede de outro jogador.
-    -- Reencaixa a câmera suavemente se o alvo for reposicionado de longe.
-    local camera = workspace.CurrentCamera
-    local previous = state.lastTargetPosition
-    if not previous or state.lastCamera ~= camera
-        or (targetRoot.Position - previous).Magnitude > math.max(8, 40 * dt) then
-        resetCamera(true)
-    end
-    state.lastCamera, state.lastTargetPosition = camera, targetRoot.Position
-    if camera then updateTrackingCamera(localRoot, targetRoot, targetRoot.Position, dt) end
+    updateTrackingCamera(localRoot, targetRoot, dt)
 end
 
 local ScreenGui = Instance.new("ScreenGui")
@@ -472,12 +454,13 @@ connect(MobileButton:GetPropertyChangedSignal("Active"), keepTrackButtonAvailabl
 connect(ScreenGui:GetPropertyChangedSignal("AbsoluteSize"), function() task.defer(keepTrackButtonAvailable) end)
 keepTrackButtonAvailable()
 
-local activeInput, dragStart, startPosition
+local dragStart, startPosition
 local dragUnlocked, touchMoved = false, false
 connect(MobileButton.InputBegan, function(input)
     if activeInput or (input.UserInputType ~= Enum.UserInputType.Touch
         and input.UserInputType ~= Enum.UserInputType.MouseButton1) then return end
     activeInput = input
+    touches[input] = nil
     dragStart = input.Position
     startPosition = MobileButton.Position
     dragUnlocked, touchMoved = false, false
@@ -535,6 +518,7 @@ function state.cleanup(fromDestroy)
     if not state.alive then return end
     state.alive, state.enabled = false, false
     pendingButtonTap = nil
+    touches = {}
     if environment[GLOBAL_STATE_NAME] == state then
         RunService:UnbindFromRenderStep(MOVE_BIND_NAME)
         environment[GLOBAL_STATE_NAME] = nil
@@ -549,4 +533,4 @@ end
 
 connect(ScreenGui.Destroying, function() state.cleanup(true) end)
 RunService:BindToRenderStep(MOVE_BIND_NAME, Enum.RenderPriority.Last.Value, movementStep)
-print(TAG .. "Carregado | Track Off | somente na mão | toque duplo oculta/mostra")
+print(TAG .. "Track Off | bomba na mão | flick livre | toque duplo oculta/mostra")
