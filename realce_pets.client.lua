@@ -1,9 +1,9 @@
--- V6 | PETS POR VALOR | BUILD V6-20261216-A
--- Pets por Valor v6 | Auto Egg com trava no gelo e liberação após a quebra.
+-- V7 | PETS POR VALOR | BUILD V7-20261216-A
+-- Pets por Valor v7 | Auto Egg com frenagem por velocidade e direção no gelo.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V6"
-local BUILD = "V6-20261216-A"
+local VERSION = "V7"
+local BUILD = "V7-20261216-A"
 print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
 local request = ...
 local Players = game:GetService("Players")
@@ -12,8 +12,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV6"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5',ID})do
+local ID = "PetsPorValorV7"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -45,7 +45,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local badge = ui("TextLabel",{
-    Name="VersaoV6",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
+    Name="VersaoV7",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
     Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
     BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
     Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
@@ -54,7 +54,7 @@ local badge = ui("TextLabel",{
 },gui)
 task.delay(6,function()if badge.Parent then badge:Destroy()end end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV6_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV7_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -402,9 +402,10 @@ end
 -- Auto Egg navega com Humanoid:Move. O Auto Swing existente faz os golpes.
 local Paths=game:GetService('PathfindingService')
 local eggButton,eggStatus
-local EGG_STANDOFF=1.5
+local EGG_STANDOFF=2.5
+local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
-local EGG_BIND='PetsAutoEggV6_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV7_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -477,9 +478,12 @@ local function eggGeometry(info,position)
     local gap=outside.Magnitude
     local vertical=math.abs(p.Y)<=info.size.Y/2+6
     local direction
-    if gap>.001 then direction=outside.Unit else direction=Vector3.new(0,0,p.Z>=0 and 1 or -1) z=direction.Z*hz end
+    if gap>.001 then direction=outside.Unit
+    elseif hx-math.abs(p.X)<hz-math.abs(p.Z)then
+        direction=Vector3.new(p.X>=0 and 1 or -1,0,0)x=direction.X*hx
+    else direction=Vector3.new(0,0,p.Z>=0 and 1 or -1)z=direction.Z*hz end
     local point=info.cf:PointToWorldSpace(Vector3.new(x,0,z)+direction*EGG_STANDOFF)
-    return gap<=EGG_STANDOFF+.35 and vertical,point
+    return gap>=EGG_MIN_GAP and gap<=EGG_STANDOFF+.2 and vertical,point,gap,vertical
 end
 local function releaseEggRoute()
     eggRun.token=eggRun.token+1
@@ -490,36 +494,81 @@ local function releaseEggRoute()
     if r.walking and r.hum.Parent then r.hum:Move(Vector3.zero,false)end
     if r.path and not r.pending then r.path:Destroy()end
 end
-local function ownEggFreeze(root)
-    return eggRun.freeze and eggRun.freeze.root==root
+local function planar(vector)return Vector3.new(vector.X,0,vector.Z)end
+local function releaseEggPark()
+    if eggRun.parked then eggLog('FREIO_LIBERADO')end
+    eggRun.parked=nil
 end
-local function releaseEggFreeze()
-    local frozen=eggRun.freeze
-    if not frozen then return end
-    eggRun.freeze=nil
-    local ok=pcall(function()
-        -- Não reaplica a velocidade de deslizamento anterior.
-        if frozen.root.Anchored then
-            frozen.root.AssemblyLinearVelocity=Vector3.zero
-            frozen.root.AssemblyAngularVelocity=Vector3.zero
-            frozen.root.Anchored=frozen.before
-        end
-    end)
-    if not ok then errors=errors+1 eggLog('FREEZE_FALHA_RESTAURAR')
-    else eggLog('FREEZE_LIBERADO')end
+local function restoreEggFacing()
+    local rotation=eggRun.rotation
+    eggRun.rotation=nil
+    if rotation then
+        pcall(function()
+            if rotation.hum.AutoRotate==false then rotation.hum.AutoRotate=rotation.before end
+        end)
+    end
 end
-local function freezeEgg(hum,root)
-    if ownEggFreeze(root)and root.Anchored then return true end
-    releaseEggFreeze()
-    if root.Anchored then return false end
-    eggRun.freeze={root=root,before=root.Anchored}
+local function faceEgg(hum,root,target)
+    local flat=planar(target-root.Position)
+    if flat.Magnitude<.01 then return end
+    if not eggRun.rotation or eggRun.rotation.hum~=hum then
+        restoreEggFacing()
+        eggRun.rotation={hum=hum,before=hum.AutoRotate}
+    end
+    hum.AutoRotate=false
+    -- A posição atual é preservada. Só muda a orientação horizontal.
+    root.CFrame=CFrame.lookAt(root.Position,root.Position+flat.Unit)
+    local spin=root.AssemblyAngularVelocity
+    root.AssemblyAngularVelocity=Vector3.new(spin.X,0,spin.Z)
+end
+local function brakeEgg(hum,root)
     hum:Move(Vector3.zero,false)
-    root.AssemblyLinearVelocity=Vector3.zero
-    root.AssemblyAngularVelocity=Vector3.zero
-    root.Anchored=true
-    eggLog('FREEZE_ATIVO '..(eggRun.target and eggRun.target.Name or '?'))
-    return true
+    if not root.Anchored then
+        local velocity=root.AssemblyLinearVelocity
+        -- Mantém a componente vertical para a gravidade continuar funcionando.
+        root.AssemblyLinearVelocity=Vector3.new(0,velocity.Y,0)
+    end
 end
+local function parkableEgg(hum,root,info)
+    local near,_,gap,vertical=eggGeometry(info,root.Position)
+    local parked=eggRun.parked
+    if parked and parked.root==root and parked.target==eggRun.target then
+        return vertical and gap>=EGG_MIN_GAP and gap<=EGG_STANDOFF+2
+    end
+    return near and hum.FloorMaterial~=Enum.Material.Air
+end
+local function parkEgg(hum,root,info)
+    if not eggRun.parked then
+        eggRun.parked={root=root,hum=hum,target=eggRun.target}
+        eggLog('FREIO_PERTO '..eggRun.target.Name)
+    end
+    if eggRun.route then releaseEggRoute()end
+    brakeEgg(hum,root)
+    faceEgg(hum,root,info.cf.Position)
+    eggRun.state=info.health and 'Parado · Auto Swing' or 'Parado · aguardando quebra'
+end
+local function driveEgg(hum,root,point,cornerSpeed,dt)
+    local offset=planar(point-root.Position)
+    local distance=offset.Magnitude
+    if distance<.05 then brakeEgg(hum,root)return end
+    local heading=offset.Unit
+    local topSpeed=math.max(0,hum.WalkSpeed)
+    local deceleration=math.max(60,topSpeed*8)
+    local desired=math.min(topSpeed,math.sqrt(cornerSpeed*cornerSpeed+2*deceleration*math.max(0,distance-.08)))
+    -- Evita passar do ponto em um frame quando o personagem está muito rápido.
+    desired=math.min(desired,distance/math.max(dt*1.35,.035))
+    local velocity=root.AssemblyLinearVelocity
+    local forward=math.max(0,planar(velocity):Dot(heading))
+    local speed=math.min(desired,forward+math.max(40,topSpeed*5)*dt)
+    local ratio=topSpeed>0 and speed/topSpeed or 0
+    hum:Move(heading*ratio,false)
+    if hum.FloorMaterial~=Enum.Material.Air then
+        -- Corrige o deslizamento lateral, sem reposicionar ou ancorar o corpo.
+        root.AssemblyLinearVelocity=Vector3.new(heading.X*speed,velocity.Y,heading.Z*speed)
+    end
+    faceEgg(hum,root,point)
+end
+
 local function disconnectEggWatch()
     for _,connection in ipairs(eggRun.targetLinks or {})do connection:Disconnect()end
     eggRun.targetLinks={} eggRun.refreshWatch=false
@@ -555,7 +604,10 @@ end
 
 local function setEggActive(value)
     eggRun.active=value
-    releaseEggFreeze()
+    local hum,root=avatarBody()
+    if hum and root then brakeEgg(hum,root)end
+    releaseEggPark()
+    restoreEggFacing()
     disconnectEggWatch()
     releaseEggRoute()
     eggRun.target=nil eggRun.info=nil eggRun.nextSearch=now
@@ -565,7 +617,9 @@ local function setEggActive(value)
 end
 local function finishEgg(reason,cooldown)
     local target=eggRun.target
-    releaseEggFreeze()
+    local hum,root=avatarBody()
+    if hum and root then brakeEgg(hum,root)end
+    releaseEggPark()
     disconnectEggWatch()
     if target then
         eggLog('EGG_FIM '..target.Name..' motivo='..reason)
@@ -602,6 +656,7 @@ local function selectEgg(root)
 end
 local function planEggPath(hum,root,info)
     releaseEggRoute()
+    brakeEgg(hum,root)
     eggRun.attempts=(eggRun.attempts or 0)+1
     local _,point=eggGeometry(info,root.Position)
     local goal=Vector3.new(point.X,info.cf.Position.Y-info.size.Y/2+1,point.Z)
@@ -613,7 +668,7 @@ local function planEggPath(hum,root,info)
         local hit=workspace:Raycast(origin,Vector3.new(0,-180,0),params)
         if hit then goal=hit.Position+Vector3.new(0,1,0)end
     end)
-    local r={hum=hum,root=root,target=eggRun.target,pending=true,started=now,best=math.huge,stalled=0,index=2}
+    local r={hum=hum,root=root,target=eggRun.target,origin=root.Position,pending=true,started=now,best=math.huge,stalled=0,index=2}
     local token=eggRun.token
     eggRun.route=r eggRun.state='Calculando rota'
     task.defer(function()
@@ -629,6 +684,7 @@ local function planEggPath(hum,root,info)
             return
         end
         if not ok or not points or #points<2 then r.failed='sem_rota' return end
+        if planar(root.Position-r.origin).Magnitude>4 then r.failed='origem_mudou' return end
         r.points=points
         r.blocked=r.path.Blocked:Connect(function(index)
             if eggRun.route==r and index>=r.index then r.failed='obstaculo' end
@@ -640,22 +696,22 @@ local function tickEgg()
     if not eggRun.active then return end
     local hum,root=avatarBody()
     if not hum then
-        releaseEggFreeze()disconnectEggWatch()
+        releaseEggPark()restoreEggFacing()disconnectEggWatch()
         releaseEggRoute()eggRun.target=nil eggRun.state='Aguardando personagem' return
     end
-    if eggRun.freeze and not ownEggFreeze(root)then releaseEggFreeze()end
-    if hum.Sit or hum.PlatformStand or (root.Anchored and not ownEggFreeze(root))
-        or (hum.WalkSpeed<=0 and not ownEggFreeze(root))then
-        releaseEggFreeze()releaseEggRoute()eggRun.state='Movimento indisponivel' return
+    if eggRun.parked and eggRun.parked.root~=root then releaseEggPark()restoreEggFacing()end
+    local ownedPark=eggRun.parked and eggRun.parked.root==root
+    if hum.Sit or hum.PlatformStand or root.Anchored or(hum.WalkSpeed<=0 and not ownedPark)then
+        releaseEggPark()restoreEggFacing()releaseEggRoute()eggRun.state='Movimento indisponivel' return
     end
     if eggRun.route and eggRun.route.hum~=hum then
-        releaseEggFreeze()disconnectEggWatch()releaseEggRoute()eggRun.target=nil
+        releaseEggPark()restoreEggFacing()disconnectEggWatch()releaseEggRoute()eggRun.target=nil
     end
     if not eggRun.target and now>=eggRun.nextSearch then
         eggRun.nextSearch=now+.6
         selectEgg(root)
     end
-    if not eggRun.target then return end
+    if not eggRun.target then brakeEgg(hum,root)restoreEggFacing()return end
     if eggRun.refreshWatch then watchEggTarget(eggRun.target)end
     local info=eggInfo(eggRun.target)
     if info.done then
@@ -669,12 +725,10 @@ local function tickEgg()
         eggLog('EGG_VIDA '..eggRun.target.Name..'='..tostring(info.health))
     end
     eggRun.info=info
-    if eggGeometry(info,root.Position)and (ownEggFreeze(root)or hum.FloorMaterial~=Enum.Material.Air)then
-        releaseEggRoute()freezeEgg(hum,root)
-        eggRun.state=info.health and 'Travado · Auto Swing' or 'Travado · aguardando quebra'
-        return
+    if parkableEgg(hum,root,info)then
+        parkEgg(hum,root,info)return
     end
-    releaseEggFreeze()
+    releaseEggPark()
     local route=eggRun.route
     if route and route.pending then
         if now-route.started>8 then finishEgg('calculo_expirou',10)end
@@ -693,39 +747,60 @@ end
 local function moveEgg(dt)
     if not alive or not eggRun.active then return end
     local hum,root=avatarBody()
-    if not hum or not eggRun.target or not eggRun.target:IsDescendantOf(workspace)then return end
-    if hum.Sit or hum.PlatformStand or (root.Anchored and not ownEggFreeze(root))
-        or (hum.WalkSpeed<=0 and not ownEggFreeze(root))then return end
+    if not hum then return end
+    if not eggRun.target or not eggRun.target:IsDescendantOf(workspace)then
+        brakeEgg(hum,root)restoreEggFacing()return
+    end
+    local ownedPark=eggRun.parked and eggRun.parked.root==root
+    if hum.Sit or hum.PlatformStand or root.Anchored or(hum.WalkSpeed<=0 and not ownedPark)then return end
     local info=eggRun.info
-    -- Freia na entrada do alcance, no próprio frame, antes do próximo passo da rota.
-    if info and info.root==eggRun.target and not info.done and (ownEggFreeze(root)or hum.FloorMaterial~=Enum.Material.Air)
-        and eggGeometry(info,root.Position)then
-        releaseEggRoute()freezeEgg(hum,root)
-        eggRun.state=info.health and 'Travado · Auto Swing' or 'Travado · aguardando quebra'
-        return
+    if info and info.root==eggRun.target and not info.done and parkableEgg(hum,root,info)then
+        parkEgg(hum,root,info)return
     end
+    releaseEggPark()
     local r=eggRun.route
-    if not r or r.pending or r.failed or not r.points or hum~=r.hum or root~=r.root then return end
-    local point=r.points[r.index]
-    if not point then r.failed='fim_rota' return end
-    local delta=point.Position-root.Position
-    local flat=Vector3.new(delta.X,0,delta.Z)
-    local grounded=hum.FloorMaterial~=Enum.Material.Air
-    while r.index<#r.points and grounded and flat.Magnitude<=1.1 and math.abs(delta.Y)<=4.5 do
-        r.index=r.index+1 r.best=math.huge r.stalled=0
-        point=r.points[r.index]delta=point.Position-root.Position
-        flat=Vector3.new(delta.X,0,delta.Z)
+    if not r or r.pending or r.failed or not r.points or hum~=r.hum or root~=r.root then
+        brakeEgg(hum,root)return
     end
-    if point.Action==Enum.PathWaypointAction.Custom then r.failed='acao_manual' return end
-    if flat.Magnitude<r.best-.15 then r.best=flat.Magnitude r.stalled=0
-    else r.stalled=r.stalled+dt if r.stalled>2.5 then r.failed='sem_progresso' return end end
+    local point=r.points[r.index]
+    if not point then r.failed='fim_rota'brakeEgg(hum,root)return end
+    local grounded=hum.FloorMaterial~=Enum.Material.Air
+    while r.index<#r.points and grounded do
+        local delta=point.Position-root.Position
+        local distance=planar(delta).Magnitude
+        local previous=r.points[r.index-1]
+        local segment=previous and planar(point.Position-previous.Position)
+        local crossed=false
+        if segment and segment.Magnitude>.01 then
+            local fromEnd=planar(root.Position-point.Position)
+            local along=fromEnd:Dot(segment.Unit)
+            crossed=along>=0 and (fromEnd-segment.Unit*along).Magnitude<=2.75
+        end
+        if math.abs(delta.Y)>4.5 or not(distance<=1.25 or crossed)then break end
+        r.index=r.index+1 r.best=math.huge r.stalled=0
+        point=r.points[r.index]
+    end
+    if point.Action==Enum.PathWaypointAction.Custom then r.failed='acao_manual'brakeEgg(hum,root)return end
+    local distance=planar(point.Position-root.Position).Magnitude
+    if distance<r.best-.15 then r.best=distance r.stalled=0
+    else r.stalled=r.stalled+dt if r.stalled>2.5 then r.failed='sem_progresso'brakeEgg(hum,root)return end end
     if grounded and point.Action==Enum.PathWaypointAction.Jump and r.jumped~=r.index then
         r.jumped=r.index hum.Jump=true
     end
+    local cornerSpeed=0
+    local nextPoint=r.points[r.index+1]
+    local previous=r.points[r.index-1]
+    if nextPoint and previous then
+        local incoming=planar(point.Position-previous.Position)
+        local outgoing=planar(nextPoint.Position-point.Position)
+        if incoming.Magnitude>.01 and outgoing.Magnitude>.01 then
+            cornerSpeed=hum.WalkSpeed*math.clamp((incoming.Unit:Dot(outgoing.Unit)+1)/2,.15,1)
+        end
+    end
     r.walking=true
-    hum:Move(flat.Magnitude>.05 and flat.Unit or Vector3.zero,false)
+    driveEgg(hum,root,point.Position,cornerSpeed,dt)
 end
-Run:BindToRenderStep(EGG_BIND,Enum.RenderPriority.Input.Value+1,function(dt)
+Run:BindToRenderStep(EGG_BIND,Enum.RenderPriority.Character.Value+1,function(dt)
     if not alive or not eggRun.active then return end
     local ok=safe(moveEgg,dt)
     if not ok then setEggActive(false)eggRun.state='Erro de movimento'end
@@ -741,7 +816,7 @@ local function report()
         '-- ULTIMA LEITURA PERTO / INTERACAO --'}
     for _,line in ipairs(nearSnapshot)do result[#result+1]=line end
     result[#result+1]='-- AUTO EGG --'
-    result[#result+1]='Ativo='..tostring(eggRun.active)..' trava='..tostring(eggRun.freeze~=nil)..' estado='..eggRun.state
+    result[#result+1]='Ativo='..tostring(eggRun.active)..' freando='..tostring(eggRun.parked~=nil)..' estado='..eggRun.state
     for _,line in ipairs(eggRun.trace)do result[#result+1]=line end
     result[#result+1]='-- EVENTOS RECENTES --'
     for _,line in ipairs(lines)do result[#result+1]=line end
