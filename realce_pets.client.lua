@@ -1,9 +1,9 @@
--- V11 | PETS POR VALOR | BUILD V11-20261216-A
--- Pets por Valor v11 | Detector do ×2 e teste de clique pela API pública, se disponível.
+-- V12 | PETS POR VALOR | BUILD V12-20261216-A
+-- Pets por Valor v12 | Detector do ×2 e teste de clique pela API pública, se disponível.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V11"
-local BUILD = "V11-20261216-A"
+local VERSION = "V12"
+local BUILD = "V12-20261216-A"
 print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
 local request = ...
 local Players = game:GetService("Players")
@@ -12,8 +12,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV11"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10',ID})do
+local ID = "PetsPorValorV12"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -45,7 +45,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local badge = ui("TextLabel",{
-    Name="VersaoV11",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
+    Name="VersaoV12",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
     Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
     BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
     Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
@@ -54,7 +54,7 @@ local badge = ui("TextLabel",{
 },gui)
 task.delay(6,function()if badge.Parent then badge:Destroy()end end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV11_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV12_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -405,7 +405,7 @@ local eggButton,eggStatus
 local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
-local EGG_BIND='PetsAutoEggV11_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV12_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -808,7 +808,7 @@ end)
 
 -- Diagnóstico do primeiro botão de interface ativado após armar.
 -- Eventos comuns de GUI e de toque. Não executa callbacks, remotes ou cliques artificiais.
-local speedButton,speedStatus
+local speedButton,speedStatus,auto2x
 local speed={armed=false,serial=0,listeners={},captured=nil,pending=nil,watched={}}
 local SPEED_SAMPLES={.1,.5,1,2}
 local function speedOwn(obj)
@@ -900,6 +900,7 @@ local function speedHits(position)
     return fallback
 end
 local function armSpeed()
+    if auto2x then auto2x.pause()end
     if speed.armed then
         speed.armed=false speed.pending=nil speed.serial=speed.serial+1 speedDetach()
         speedButton.Text='Gravar 2x'speedStatus.Text='Cancelado'
@@ -965,13 +966,15 @@ end
 
 -- Detector do botão conhecido. Entrada somente pela API pública VirtualInput.
 -- Essa API de testes pode estar indisponível no cliente publicado.
-local auto2x={enabled=false,appearances=0,attempts=0,activations=0}
+auto2x={enabled=false,appearances=0,attempts=0,activations=0}
 do
     -- 0.50 = centro; 0.72 = mais à direita e para baixo, dentro do botão.
     local CLICK_X,CLICK_Y=.72,.72
-    -- Ajuste adicional solicitado: +20 px em cada eixo sobre o ponto da V10.
-    local CLICK_EXTRA_X,CLICK_EXTRA_Y=20,20
-    local target,listener,virtual,lastVisible,handled,hiddenAt
+    -- Ajuste acumulado: +20 px da V11 e mais 14 px da V12 em cada eixo.
+    local CLICK_EXTRA_X,CLICK_EXTRA_Y=34,34
+    local APPEAR_DELAY,HOLD_TIME,RETRY_GAP=.20,.08,.18
+    local target,listener,virtual,lastVisible,hiddenAt,visibleAt
+    local heldPoint,releaseAt,nextAttemptAt
     local availability='Não testada'
     local mode='Desligado'
     local function say(text)
@@ -1036,11 +1039,34 @@ do
         end
         return nil,'Botão coberto ou fora da tela'
     end
+    local function releaseHeld()
+        if not heldPoint then return true end
+        local ok,err=pcall(function()virtual:SendMouseButton(heldPoint,Enum.UserInputType.MouseButton1,false)end)
+        if not ok then
+            releaseAt=now+.18
+            say('Falha ao soltar clique · aguardando')
+            log('2X_LIBERACAO_FALHOU '..clean(err))
+            return false
+        end
+        heldPoint=nil releaseAt=nil
+        nextAttemptAt=now+RETRY_GAP
+        return true
+    end
     local function detach()
         if listener then listener:Disconnect()listener=nil end
-        target=nil lastVisible=false handled=false hiddenAt=nil
+        target=nil lastVisible=false hiddenAt=nil visibleAt=nil nextAttemptAt=0
+    end
+    function auto2x.pause()
+        releaseHeld()
+        visibleAt=nil
+        nextAttemptAt=now+APPEAR_DELAY
     end
     function auto2x.setEnabled(value)
+        if not releaseHeld()then
+            auto2x.enabled=false
+            if auto2x.button then auto2x.button.Text='2x OFF'end
+            return
+        end
         detach()
         auto2x.enabled=value
         virtual=nil
@@ -1052,56 +1078,72 @@ do
         say(availability)
     end
     function auto2x.tick()
+        local button=auto2x.enabled and findButton()or nil
+        local paused=speed.armed or(popup and popup.Parent)
+        if heldPoint then
+            if not auto2x.enabled or button~=target or not visible(target)or paused or now+1e-6>=releaseAt then
+                releaseHeld()
+            end
+            return
+        end
         if not auto2x.enabled then return end
-        local button=findButton()
         if button~=target then
             detach()target=button
             if target then
                 listener=target.Activated:Connect(function()
                     if not alive or not auto2x.enabled then return end
-                    auto2x.activations=auto2x.activations+1 handled=true
-                    say('Ativação local observada')
+                    auto2x.activations=auto2x.activations+1
+                    nextAttemptAt=now+RETRY_GAP
+                    say('Ativação local observada · aguardando sumir')
                 end)
             end
         end
         if not target or not visible(target)then
+            visibleAt=nil
             hiddenAt=hiddenAt or now
-            if now-hiddenAt>=.12 then lastVisible=false handled=false end
+            if now-hiddenAt>=.12 then lastVisible=false end
             say('Aguardando ×2 · '..availability)return
         end
         hiddenAt=nil
         if not lastVisible then
-            lastVisible=true handled=false
+            lastVisible=true
             auto2x.appearances=auto2x.appearances+1
         end
-        if handled then return end
+        visibleAt=visibleAt or now
         if not virtual then say('×2 detectado · clique indisponível')return end
-        if speed.armed or(popup and popup.Parent)then say('×2 detectado · diagnóstico aberto')return end
+        if paused then visibleAt=nil say('×2 detectado · diagnóstico aberto')return end
+        if now-visibleAt+1e-6<APPEAR_DELAY then say('Aguardando botão aparecer')return end
+        if now+1e-6<(nextAttemptAt or 0)then say('Aguardando próximo clique')return end
         local p,reason=point(target)
         if not p then say(reason)return end
-        -- Uma tentativa por aparição. Nunca chama Activated ou handlers diretamente.
-        handled=true auto2x.attempts=auto2x.attempts+1 auto2x.lastPoint=p
-        say('Clique enviado · aguardando Activated')
-        local down,downError=pcall(function()virtual:SendMouseButton(p,Enum.UserInputType.MouseButton1,true)end)
-        if not down then say('Clique recusado pela API')log('2X_ENTRADA_RECUSADA '..clean(downError))return end
-        local up,upError=pcall(function()virtual:SendMouseButton(p,Enum.UserInputType.MouseButton1,false)end)
-        if not up then
-            say('Falha ao soltar clique')log('2X_LIBERACAO_FALHOU '..clean(upError))
-            return
+        -- Pressiona por 80 ms. Repete após a pausa enquanto o mesmo botão permanecer visível.
+        auto2x.attempts=auto2x.attempts+1 auto2x.lastPoint=p
+        local ok,err=pcall(function()virtual:SendMouseButton(p,Enum.UserInputType.MouseButton1,true)end)
+        if not ok then
+            nextAttemptAt=now+RETRY_GAP
+            say('Clique recusado pela API')log('2X_ENTRADA_RECUSADA '..clean(err))return
         end
-        if mode~='Ativação local observada'then say('Clique enviado · aguardando Activated')end
+        heldPoint=p releaseAt=now+HOLD_TIME
+        say('Clique pressionado')
     end
     function auto2x.report()
         return {'-- SPEED 2X | DETECTOR E TESTE --',
             'Ativo='..tostring(auto2x.enabled)..' estado='..mode,
             'API='..availability..' aparicoes='..auto2x.appearances..' tentativas='..auto2x.attempts..' ativacoes_locais='..auto2x.activations,
-            'Um clique por aparicao, na posicao atual. Confere pais, CanvasGroup e sobreposicoes.',
+            'Repete cliques enquanto o botao estiver visivel; para ao sumir, desativar ou fechar.',
+            string.format('Espera_inicial_ms=%.0f pressionado_ms=%.0f pausa_entre_ms=%.0f pressionado=%s',
+                APPEAR_DELAY*1000,HOLD_TIME*1000,RETRY_GAP*1000,tostring(heldPoint~=nil)),
             string.format('Ponto_relativo=%.0f%%,%.0f%% extra_pixels=(%d,%d) ultimo_clique=%s',CLICK_X*100,CLICK_Y*100,CLICK_EXTRA_X,CLICK_EXTRA_Y,
                 auto2x.lastPoint and string.format('(%.1f,%.1f)',auto2x.lastPoint.X,auto2x.lastPoint.Y)or 'nenhum'),
             'Usa somente CreateVirtualInput/SendMouseButton quando disponivel; nenhum bypass.',
             'Aparicao nao confirma esteira ativa. Activated nao confirma bonus no servidor.'}
     end
-    function auto2x.close()auto2x.enabled=false detach()virtual=nil end
+    function auto2x.close()
+        auto2x.enabled=false
+        releaseHeld()
+        detach()
+        if not heldPoint then virtual=nil end
+    end
 end
 
 local function report()
@@ -1163,7 +1205,7 @@ speedStatus=ui('TextLabel',{Text='Primeiro clique do jogo',Position=UDim2.fromOf
     BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
 connect(speedButton.Activated,armSpeed)
 auto2x.button=button('2x OFF',12,285,128)
-auto2x.status=ui('TextLabel',{Text='Detector + teste de clique',Position=UDim2.fromOffset(148,285),Size=UDim2.fromOffset(152,32),
+auto2x.status=ui('TextLabel',{Text='Detector + cliques repetidos',Position=UDim2.fromOffset(148,285),Size=UDim2.fromOffset(152,32),
     BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
 connect(auto2x.button.Activated,function()auto2x.setEnabled(not auto2x.enabled)end)
 local function refreshFilters()
@@ -1191,6 +1233,7 @@ connect(noticesButton.Activated,function()
 end)
 
 local function showReport()
+    auto2x.pause()
     local text=report()
     if popup then popup:Destroy()end
     popup=ui("Frame",{AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.fromScale(0.5,0.5),Size=UDim2.new(0.92,0,0.78,0),
