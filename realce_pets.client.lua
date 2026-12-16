@@ -1,9 +1,9 @@
--- V17 | PETS POR VALOR | BUILD V17-20261216-A
--- Pets por Valor v17 | Galaxy A/B pré-configurada, Auto Swing Tool e coleta Ride.
+-- V19 | PETS POR VALOR | BUILD V19-20261216-A
+-- Pets por Valor v19 | Botão Auto Egg flutuante com arrastar e duplo toque para ocultar.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V17"
-local BUILD = "V17-20261216-A"
+local VERSION = "V19"
+local BUILD = "V19-20261216-A"
 print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
 local request = ...
 local Players = game:GetService("Players")
@@ -12,8 +12,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV17"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16',ID})do
+local ID = "PetsPorValorV19"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -46,7 +46,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local badge = ui("TextLabel",{
-    Name="VersaoV17",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
+    Name="VersaoV19",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
     Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
     BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
     Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
@@ -55,7 +55,7 @@ local badge = ui("TextLabel",{
 },gui)
 task.delay(6,function()if badge.Parent then badge:Destroy()end end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV17_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV19_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -400,13 +400,13 @@ local function inspect(root,force,silent)
     else clear(root)end
 
 end
--- Auto Egg navega com Humanoid:Move. O Auto Swing existente faz os golpes.
+-- Auto Egg navega com Humanoid:Move; a picareta usa a ativação normal da Tool.
 local Paths=game:GetService('PathfindingService')
-local eggButton,eggStatus,petRun,minePrep,galaxyFence,petPickup
+local eggButton,eggStatus,petRun,minePrep,galaxyFence,petPickup,eggFloat
 local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
-local EGG_BIND='PetsAutoEggV17_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV19_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -478,9 +478,13 @@ local function eggInfo(root)
     return {root=root,cf=cf,size=size,health=health,source=source,done=done~=nil,reason=done,
         signals=signals,limited=#nodes>160}
 end
-local function eggGeometry(info,position)
+local function eggGeometry(info,position,adaptive)
+    local reach=adaptive and eggRun.reach
+    local inset=reach and reach.target==info.root and reach.inset or 0
     local p=info.cf:PointToObjectSpace(position)
-    local hx,hz=info.size.X/2,info.size.Z/2
+    local hx,hz=math.max(0,info.size.X/2-inset),math.max(0,info.size.Z/2-inset)
+    local standoff=math.max(0,EGG_STANDOFF-inset)
+    local minGap=inset>0 and 0 or EGG_MIN_GAP
     local x,z=math.clamp(p.X,-hx,hx),math.clamp(p.Z,-hz,hz)
     local outside=Vector3.new(p.X-x,0,p.Z-z)
     local gap=outside.Magnitude
@@ -490,8 +494,8 @@ local function eggGeometry(info,position)
     elseif hx-math.abs(p.X)<hz-math.abs(p.Z)then
         direction=Vector3.new(p.X>=0 and 1 or -1,0,0)x=direction.X*hx
     else direction=Vector3.new(0,0,p.Z>=0 and 1 or -1)z=direction.Z*hz end
-    local point=info.cf:PointToWorldSpace(Vector3.new(x,0,z)+direction*EGG_STANDOFF)
-    return gap>=EGG_MIN_GAP and gap<=EGG_STANDOFF+.2 and vertical,point,gap,vertical
+    local point=info.cf:PointToWorldSpace(Vector3.new(x,0,z)+direction*standoff)
+    return gap>=minGap and gap<=standoff+(inset>0 and .7 or .2)and vertical,point,gap,vertical,minGap,standoff
 end
 local function releaseEggRoute()
     eggRun.token=eggRun.token+1
@@ -538,10 +542,10 @@ local function brakeEgg(hum,root)
     end
 end
 local function parkableEgg(hum,root,info)
-    local near,_,gap,vertical=eggGeometry(info,root.Position)
+    local near,_,gap,vertical,minGap,standoff=eggGeometry(info,root.Position,true)
     local parked=eggRun.parked
     if parked and parked.root==root and parked.target==eggRun.target then
-        return vertical and gap>=EGG_MIN_GAP and gap<=EGG_STANDOFF+2
+        return vertical and gap>=minGap and gap<=standoff+2
     end
     return near and hum.FloorMaterial~=Enum.Material.Air
 end
@@ -554,6 +558,37 @@ local function parkEgg(hum,root,info)
     brakeEgg(hum,root)
     faceEgg(hum,root,info.cf.Position)
     eggRun.state=info.health and 'Parado · Auto Swing' or 'Parado · aguardando quebra'
+end
+function eggRun.noteSwing(info)
+    local reach=eggRun.reach
+    if not reach or reach.target~=info.root then return end
+    reach.swings=reach.swings+1
+    reach.started=reach.started or now
+end
+function eggRun.checkReach(info)
+    local reach=eggRun.reach
+    if not reach or reach.target~=info.root then return end
+    if reach.health~=info.health then
+        reach.health=info.health reach.swings=0 reach.started=nil
+        return
+    end
+    -- Anéis decorativos ampliam a caixa. Só aproxima após tentativas reais sem queda de HP.
+    if type(info.health)~='number'or math.max(info.size.X,info.size.Z)<12
+        or not eggRun.parked or not minePrep.ready or reach.swings<3
+        or not reach.started or now-reach.started<1.1 then return end
+    reach.swings=0 reach.started=nil
+    local limit=math.max(info.size.X,info.size.Z)/2+EGG_STANDOFF
+    local before=reach.inset
+    reach.inset=math.min(limit,before+math.clamp((limit-before)*.5,6,24))
+    if reach.inset<=before+.01 then
+        if not reach.centerLogged then eggLog('EGG_SEM_DANO '..info.root.Name..' centro_alcancado')reach.centerLogged=true end
+        return
+    end
+    minePrep.pause()
+    releaseEggPark()releaseEggRoute()eggRun.attempts=0
+    eggRun.state='Chegando mais perto · sem dano'
+    eggLog(string.format('EGG_APROXIMAR %s avanco=%.1f recuo_anel=%.1f HP=%s',
+        info.root.Name,reach.inset-before,reach.inset,tostring(info.health)))
 end
 local function driveEgg(hum,root,point,cornerSpeed,dt)
     local offset=planar(point-root.Position)
@@ -620,9 +655,10 @@ local function setEggActive(value)
     restoreEggFacing()
     disconnectEggWatch()
     releaseEggRoute()
-    eggRun.target=nil eggRun.info=nil eggRun.nextSearch=now
+    eggRun.target=nil eggRun.info=nil eggRun.reach=nil eggRun.nextSearch=now
     eggRun.state=value and 'Procurando ovo' or 'Desligado'
     if eggButton then eggButton.Text=value and 'Auto Egg ON' or 'Auto Egg OFF'end
+    if eggFloat then eggFloat.cancelTap()eggFloat.refresh()end
     eggLog('AUTO_EGG '..tostring(value))
 end
 local function finishEgg(reason,cooldown)
@@ -636,7 +672,7 @@ local function finishEgg(reason,cooldown)
         eggRun.skips[target]=now+(cooldown or 5)
     end
     releaseEggRoute()
-    eggRun.target=nil eggRun.info=nil eggRun.nextSearch=now eggRun.attempts=0
+    eggRun.target=nil eggRun.info=nil eggRun.reach=nil eggRun.nextSearch=now eggRun.attempts=0
 end
 local function selectEgg(root)
     local folder=eggFolder()
@@ -654,6 +690,7 @@ local function selectEgg(root)
         local info=eggInfo(candidate.root)
         if not info.done then
             eggRun.target,eggRun.info=candidate.root,info
+            eggRun.reach={target=candidate.root,health=info.health,inset=0,swings=0}
             eggRun.attempts=0 eggRun.state='Indo ao ovo'
             watchEggTarget(candidate.root)
             eggLog('EGG_ALVO '..candidate.root.Name..' vida='..tostring(info.health)..' fonte='..tostring(info.source))
@@ -668,7 +705,7 @@ local function planEggPath(hum,root,info)
     releaseEggRoute()
     brakeEgg(hum,root)
     eggRun.attempts=(eggRun.attempts or 0)+1
-    local _,point=eggGeometry(info,root.Position)
+    local _,point=eggGeometry(info,root.Position,true)
     if not galaxyFence.allowed(point)then finishEgg('aproximacao_fora_Galaxy',15)return end
     local goal=Vector3.new(point.X,info.cf.Position.Y-info.size.Y/2+1,point.Z)
     pcall(function()
@@ -744,6 +781,7 @@ local function tickEgg()
         eggLog('EGG_VIDA '..eggRun.target.Name..'='..tostring(info.health))
     end
     eggRun.info=info
+    eggRun.checkReach(info)
     if parkableEgg(hum,root,info)then
         parkEgg(hum,root,info)return
     end
@@ -1728,11 +1766,12 @@ do
         if not galaxyFence.ready or not galaxyFence.allowed(root.Position)then return end
         local info=eggRun.info
         if not info or info.root~=eggRun.target or info.done or not info.root:IsDescendantOf(workspace)then return end
-        local near=eggGeometry(info,root.Position)
+        local near=eggGeometry(info,root.Position,true)
         if not near or not tool.Enabled then return end
         nextSwing=now+.35 heldTool=tool heldEgg=eggRun.target releaseAt=now+.08
         minePrep.activations=minePrep.activations+1
         local ok,err=pcall(function()tool:Activate()end)
+        if ok then eggRun.noteSwing(info)end
         if not ok then setEggActive(false)state('Ativação da Tool recusada')log('SWING_ACTIVATE '..clean(err))end
     end
     function minePrep.report()
@@ -1757,6 +1796,7 @@ local function report()
     for _,line in ipairs(nearSnapshot)do result[#result+1]=line end
     result[#result+1]='-- AUTO EGG | GALAXY ZoneIndex=9 --'
     result[#result+1]='Ativo='..tostring(eggRun.active)..' freando='..tostring(eggRun.parked~=nil)..' estado='..eggRun.state
+    result[#result+1]='Aproximacao_adaptativa='..string.format('%.1f',eggRun.reach and eggRun.reach.inset or 0)..' studs; so apos golpes sem queda de HP em ovos largos.'
     for _,line in ipairs(eggRun.trace)do result[#result+1]=line end
     for _,row in ipairs(speedReport())do result[#result+1]=row end
     for _,row in ipairs(auto2x.report())do result[#result+1]=row end
@@ -1806,12 +1846,95 @@ local mini=button('Pets',12,130,60,gui)
 mini.Visible=false
 
 eggButton=button('Auto Egg OFF',12,205,128)
-eggStatus=ui('TextLabel',{Text='Desligado',Position=UDim2.fromOffset(148,205),Size=UDim2.fromOffset(152,32),
-    BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
-connect(eggButton.Activated,function()
+eggStatus=ui('TextLabel',{Text='Desligado',Position=UDim2.fromOffset(148,227),Size=UDim2.fromOffset(152,14),
+    BackgroundTransparency=1,TextWrapped=false,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=10},panel)
+function eggRun.toggle()
     if petRun.active then petRun.setEnabled(false)end
     setEggActive(not eggRun.active)
-end)
+end
+connect(eggButton.Activated,eggRun.toggle)
+
+-- Botão opcional: arrastar não ativa; duplo toque só altera a transparência.
+eggFloat={enabled=false,hidden=false}
+do
+    local option=button('Flutuante OFF',148,205,152)
+    option.Name='BotaoEgg'
+    option.Size=UDim2.fromOffset(152,20)option.TextSize=11
+    local box=ui('TextButton',{Name='AutoEggFlutuante',AnchorPoint=Vector2.new(.5,.5),
+        Position=UDim2.fromScale(.82,.45),Size=UDim2.fromOffset(128,44),
+        BackgroundColor3=Color3.fromRGB(100,27,35),BorderSizePixel=0,AutoButtonColor=false,
+        Font=Enum.Font.GothamBold,Text='EGG OFF',TextSize=14,TextColor3=Color3.fromRGB(255,255,255),
+        Visible=false,Active=false,Selectable=false,ZIndex=20},gui)
+    ui('UICorner',{CornerRadius=UDim.new(0,12)},box)
+    local pending,drag,moved,lastW,lastH
+    local xKey,yKey='CMGalaxyEggButtonX','CMGalaxyEggButtonY'
+    local function saved(key,fallback)
+        local value=playerGui:GetAttribute(key)
+        return type(value)=='number'and value>=0 and value<=1 and value or fallback
+    end
+    local x,y=saved(xKey,.82),saved(yKey,.45)
+    local function view()
+        local camera=workspace.CurrentCamera local v=camera and camera.ViewportSize
+        if v and v.X>0 and v.Y>0 then return v end
+    end
+    local function place(px,py,v)
+        local cx=math.clamp(px,math.min(64,v.X/2),math.max(v.X-64,v.X/2))
+        local cy=math.clamp(py,math.min(22,v.Y/2),math.max(v.Y-22,v.Y/2))
+        x,y=cx/v.X,cy/v.Y box.Position=UDim2.fromScale(x,y)
+        playerGui:SetAttribute(xKey,x)playerGui:SetAttribute(yKey,y)
+    end
+    function eggFloat.cancelTap()pending=nil end
+    function eggFloat.refresh()
+        option.Text=eggFloat.enabled and 'Flutuante ON'or 'Flutuante OFF'
+        box.Visible=eggFloat.enabled box.Active=eggFloat.enabled
+        box.Text=eggRun.active and 'EGG ON'or 'EGG OFF'
+        box.BackgroundColor3=eggRun.active and Color3.fromRGB(20,90,55)or Color3.fromRGB(100,27,35)
+        box.BackgroundTransparency=eggFloat.hidden and 1 or .08
+        box.TextTransparency=eggFloat.hidden and 1 or 0
+    end
+    function eggFloat.setEnabled(value)
+        pending=nil drag=nil moved=false
+        eggFloat.enabled=value eggFloat.hidden=false eggFloat.refresh()
+    end
+    function eggFloat.fit()
+        local v=view()if not v then return end
+        if v.X~=lastW or v.Y~=lastH then
+            drag=nil place(x*v.X,y*v.Y,v)lastW,lastH=v.X,v.Y
+        end
+    end
+    function eggFloat.tick()
+        if pending and now>=pending then
+            pending=nil
+            if alive and eggFloat.enabled then eggRun.toggle()end
+        end
+    end
+    function eggFloat.close()eggFloat.setEnabled(false)end
+    connect(option.Activated,function()eggFloat.setEnabled(not eggFloat.enabled)end)
+    connect(box.InputBegan,function(input)
+        if not eggFloat.enabled or drag then return end
+        if input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+        eggFloat.fit()local v=view()if not v then return end
+        moved=false
+        drag={input=input,start=input.Position,x=x*v.X,y=y*v.Y,mouse=input.UserInputType==Enum.UserInputType.MouseButton1}
+    end)
+    connect(UIS.InputChanged,function(input)
+        if not drag or not(input==drag.input or(drag.mouse and input.UserInputType==Enum.UserInputType.MouseMovement))then return end
+        local delta=input.Position-drag.start
+        if delta.Magnitude>=8 then moved=true pending=nil end
+        if moved then local v=view()if v then place(drag.x+delta.X,drag.y+delta.Y,v)end end
+    end)
+    connect(UIS.InputEnded,function(input)
+        if drag and input==drag.input then drag=nil end
+    end)
+    connect(box.Activated,function()
+        if not alive or not eggFloat.enabled or moved then return end
+        if pending and now<=pending+1e-6 then
+            pending=nil eggFloat.hidden=not eggFloat.hidden eggFloat.refresh()
+        else pending=now+.28 end
+    end)
+    connect(Run.RenderStepped,eggFloat.fit)
+    eggFloat.fit()eggFloat.refresh()
+end
 speedButton=button('Gravar 2x',12,245,128)
 speedStatus=ui('TextLabel',{Text='Primeiro clique do jogo',Position=UDim2.fromOffset(148,245),Size=UDim2.fromOffset(152,32),
     BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
@@ -2042,6 +2165,7 @@ local function close()
     speed.armed=false speed.pending=nil speed.serial=speed.serial+1 speedDetach()
     auto2x.close()
     minePrep.close()
+    eggFloat.close()
     alive=false
     for _,c in ipairs(links)do c:Disconnect()end
     for root in pairs(markers)do clear(root)end
@@ -2055,6 +2179,7 @@ connect(closeButton.Activated,close)
 connect(gui.Destroying,close)
 connect(Run.Heartbeat,function(dt)
     now=now+dt elapsed=elapsed+dt
+    eggFloat.tick()
     tickNotices()
     local okPet=safe(petRun.tick)
     if not okPet then petRun.setEnabled(false)petRun.state='Erro · veja relatório'end
