@@ -1,9 +1,9 @@
--- V8 | PETS POR VALOR | BUILD V8-20261216-A
--- Pets por Valor v8 | Funções existentes e diagnóstico passivo do primeiro toque no 2x.
+-- V9 | PETS POR VALOR | BUILD V9-20261216-A
+-- Pets por Valor v9 | Detector do ×2 e teste de clique pela API pública, se disponível.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V8"
-local BUILD = "V8-20261216-A"
+local VERSION = "V9"
+local BUILD = "V9-20261216-A"
 print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
 local request = ...
 local Players = game:GetService("Players")
@@ -12,8 +12,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV8"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7',ID})do
+local ID = "PetsPorValorV9"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -45,7 +45,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local badge = ui("TextLabel",{
-    Name="VersaoV8",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
+    Name="VersaoV9",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
     Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
     BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
     Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
@@ -54,7 +54,7 @@ local badge = ui("TextLabel",{
 },gui)
 task.delay(6,function()if badge.Parent then badge:Destroy()end end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV8_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV9_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -405,7 +405,7 @@ local eggButton,eggStatus
 local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
-local EGG_BIND='PetsAutoEggV8_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV9_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -945,7 +945,7 @@ end
 local function speedReport()
     local out={'-- SPEED 2X | PRIMEIRO CLIQUE --',
         'A leitura usa apenas UI local. Uma ativacao ou mudanca visual nao confirma o bonus no servidor.',
-        'Nao dispara callbacks nem remotes. Sem hooks e sem cliques artificiais.'}
+        'O gravador apenas observa. Teste 2x separado usa a API publica de entrada, quando disponivel.'}
     local c=speed.captured
     if not c then
         out[#out+1]=speed.armed and 'ARMADO aguardando primeiro botao fora do GUI' or 'Nenhum clique capturado'
@@ -963,6 +963,134 @@ local function speedReport()
     return out
 end
 
+-- Detector do botão conhecido. Entrada somente pela API pública VirtualInput.
+-- Essa API de testes pode estar indisponível no cliente publicado.
+local auto2x={enabled=false,appearances=0,attempts=0,activations=0}
+do
+    local target,listener,virtual,lastVisible,handled,hiddenAt
+    local availability='Não testada'
+    local mode='Desligado'
+    local function say(text)
+        mode=text
+        if auto2x.status then auto2x.status.Text=text end
+    end
+    local function findButton()
+        local node=playerGui
+        for _,name in ipairs({'TreadmillSpeedButton','Frame','AnimatedContent','Frame','2x Speed'})do
+            node=node and node:FindFirstChild(name)
+        end
+        return node and node:IsA('GuiButton')and node or nil
+    end
+    local function visible(node)
+        local opacity=1
+        while node and node~=playerGui do
+            if node:IsA('GuiObject')and not node.Visible then return false end
+            if node:IsA('LayerCollector')and not node.Enabled then return false end
+            if node:IsA('CanvasGroup')then opacity=opacity*(1-node.GroupTransparency)end
+            node=node.Parent
+        end
+        return node==playerGui and opacity>.02
+    end
+    local function point(button)
+        if not button.Active then return nil,'Botão inativo'end
+        local interactable=true
+        pcall(function()interactable=button.Interactable end)
+        if interactable==false then return nil,'Botão inativo'end
+        local pos,size=button.AbsolutePosition,button.AbsoluteSize
+        if size.X<8 or size.Y<8 then return nil,'Aguardando animação'end
+        local x,y=pos.X+size.X*.5,pos.Y+size.Y*.5
+        local node=button.Parent
+        while node and node~=playerGui do
+            if node:IsA('GuiObject')and node.ClipsDescendants then
+                local p,s=node.AbsolutePosition,node.AbsoluteSize
+                if x<p.X or y<p.Y or x>p.X+s.X or y>p.Y+s.Y then return nil,'Botão recortado'end
+            end
+            node=node.Parent
+        end
+        local points={Vector2.new(x,y)}
+        local ok,inset=pcall(function()return game:GetService('GuiService'):GetGuiInset()end)
+        if ok and (inset.X~=0 or inset.Y~=0)then points[#points+1]=Vector2.new(x+inset.X,y+inset.Y)end
+        for _,p in ipairs(points)do
+            local camera=workspace.CurrentCamera
+            local viewport=camera and camera.ViewportSize
+            if viewport and p.X>=0 and p.Y>=0 and p.X<viewport.X and p.Y<viewport.Y then
+                local got,hits=pcall(function()return playerGui:GetGuiObjectsAtPosition(p.X,p.Y)end)
+                if got then
+                    for _,hit in ipairs(hits)do
+                        if hit==button or hit:IsDescendantOf(button)then return p end
+                        if visible(hit)and(hit:IsA('GuiButton')or hit.Active or speedOwn(hit))then break end
+                    end
+                end
+            end
+        end
+        return nil,'Botão coberto ou fora da tela'
+    end
+    local function detach()
+        if listener then listener:Disconnect()listener=nil end
+        target=nil lastVisible=false handled=false hiddenAt=nil
+    end
+    function auto2x.setEnabled(value)
+        detach()
+        auto2x.enabled=value
+        virtual=nil
+        if auto2x.button then auto2x.button.Text=value and '2x TESTE ON'or '2x OFF'end
+        if not value then say('Desligado')return end
+        local ok,result=pcall(function()return UIS:CreateVirtualInput()end)
+        if ok and result then virtual=result availability='API de teste disponível'
+        else availability='Clique indisponível neste cliente'end
+        say(availability)
+    end
+    function auto2x.tick()
+        if not auto2x.enabled then return end
+        local button=findButton()
+        if button~=target then
+            detach()target=button
+            if target then
+                listener=target.Activated:Connect(function()
+                    if not alive or not auto2x.enabled then return end
+                    auto2x.activations=auto2x.activations+1 handled=true
+                    say('Ativação local observada')
+                end)
+            end
+        end
+        if not target or not visible(target)then
+            hiddenAt=hiddenAt or now
+            if now-hiddenAt>=.12 then lastVisible=false handled=false end
+            say('Aguardando ×2 · '..availability)return
+        end
+        hiddenAt=nil
+        if not lastVisible then
+            lastVisible=true handled=false
+            auto2x.appearances=auto2x.appearances+1
+        end
+        if handled then return end
+        if not virtual then say('×2 detectado · clique indisponível')return end
+        if speed.armed or(popup and popup.Parent)then say('×2 detectado · diagnóstico aberto')return end
+        local p,reason=point(target)
+        if not p then say(reason)return end
+        -- Uma tentativa por aparição. Nunca chama Activated ou handlers diretamente.
+        handled=true auto2x.attempts=auto2x.attempts+1
+        say('Clique enviado · aguardando Activated')
+        local down,downError=pcall(function()virtual:SendMouseButton(p,Enum.UserInputType.MouseButton1,true)end)
+        if not down then say('Clique recusado pela API')log('2X_ENTRADA_RECUSADA '..clean(downError))return end
+        local up,upError=pcall(function()virtual:SendMouseButton(p,Enum.UserInputType.MouseButton1,false)end)
+        if not up then
+            say('Falha ao soltar clique')log('2X_LIBERACAO_FALHOU '..clean(upError))
+            return
+        end
+        if mode~='Ativação local observada'then say('Clique enviado · aguardando Activated')end
+    end
+    function auto2x.report()
+        return {'-- SPEED 2X | DETECTOR E TESTE --',
+            'Ativo='..tostring(auto2x.enabled)..' estado='..mode,
+            'API='..availability..' aparicoes='..auto2x.appearances..' tentativas='..auto2x.attempts..' ativacoes_locais='..auto2x.activations,
+            'Um clique por aparicao, na posicao atual. Confere pais, CanvasGroup e sobreposicoes.',
+            'Usa somente CreateVirtualInput/SendMouseButton quando disponivel; nenhum bypass.',
+            'Aparicao nao confirma esteira ativa. Activated nao confirma bonus no servidor.'}
+    end
+    function auto2x.close()auto2x.enabled=false detach()virtual=nil end
+end
+
 local function report()
     recording=false
     local result={'PETS POR VALOR '..VERSION..' | BUILD='..BUILD..' | PlaceId='..game.PlaceId,
@@ -976,12 +1104,13 @@ local function report()
     result[#result+1]='Ativo='..tostring(eggRun.active)..' freando='..tostring(eggRun.parked~=nil)..' estado='..eggRun.state
     for _,line in ipairs(eggRun.trace)do result[#result+1]=line end
     for _,row in ipairs(speedReport())do result[#result+1]=row end
+    for _,row in ipairs(auto2x.report())do result[#result+1]=row end
     result[#result+1]='-- EVENTOS RECENTES --'
     for _,line in ipairs(lines)do result[#result+1]=line end
     return table.concat(result,"\n")
 end
 local panel=ui("Frame",{Name="Painel",AnchorPoint=Vector2.new(0.5,1),Position=UDim2.new(0.5,0,1,-104),
-    Size=UDim2.fromOffset(312,304),BackgroundColor3=Color3.fromRGB(18,21,30),BorderSizePixel=0},gui)
+    Size=UDim2.fromOffset(312,344),BackgroundColor3=Color3.fromRGB(18,21,30),BorderSizePixel=0},gui)
 ui("UICorner",{CornerRadius=UDim.new(0,12)},panel)
 local title=ui("TextLabel",{Text="Pets por Valor · "..VERSION,Position=UDim2.fromOffset(12,6),Size=UDim2.fromOffset(240,28),
     BackgroundTransparency=1,TextColor3=Color3.fromRGB(240,244,255),Font=Enum.Font.GothamBold,TextSize=16,
@@ -1008,7 +1137,7 @@ local namesButton=button('Nomes Todos',12,125,140)
 local noticesButton=button('Avisos ON',160,125,140)
 local nearButton=button('Ler perto',12,166,88)
 local miniButton=button('Ocultar',108,166,92)
-status=ui('TextLabel',{Text='Mínimo 10T/s · Todos',Position=UDim2.fromOffset(12,284),Size=UDim2.fromOffset(288,16),
+status=ui('TextLabel',{Text='Mínimo 10T/s · Todos',Position=UDim2.fromOffset(12,324),Size=UDim2.fromOffset(288,16),
     BackgroundTransparency=1,TextColor3=Color3.fromRGB(174,190,218),Font=Enum.Font.Gotham,TextSize=11},panel)
 local mini=button('Pets',12,130,60,gui)
 mini.Visible=false
@@ -1020,6 +1149,10 @@ speedButton=button('Gravar 2x',12,245,128)
 speedStatus=ui('TextLabel',{Text='Primeiro clique do jogo',Position=UDim2.fromOffset(148,245),Size=UDim2.fromOffset(152,32),
     BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
 connect(speedButton.Activated,armSpeed)
+auto2x.button=button('2x OFF',12,285,128)
+auto2x.status=ui('TextLabel',{Text='Detector + teste de clique',Position=UDim2.fromOffset(148,285),Size=UDim2.fromOffset(152,32),
+    BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
+connect(auto2x.button.Activated,function()auto2x.setEnabled(not auto2x.enabled)end)
 local function refreshFilters()
     for _,root in ipairs(roots)do inspect(root,false,true)end
 end
@@ -1158,6 +1291,7 @@ local function close()
     setEggActive(false)
     Run:UnbindFromRenderStep(EGG_BIND)
     speed.armed=false speed.pending=nil speed.serial=speed.serial+1 speedDetach()
+    auto2x.close()
     alive=false
     for _,c in ipairs(links)do c:Disconnect()end
     for root in pairs(markers)do clear(root)end
@@ -1173,6 +1307,8 @@ connect(Run.Heartbeat,function(dt)
     now=now+dt elapsed=elapsed+dt
     tickNotices()
     tickSpeed()
+    local ok2x=safe(auto2x.tick)
+    if not ok2x then auto2x.setEnabled(false)auto2x.status.Text="Erro no detector · veja relatório"end
     eggRun.controlElapsed=(eggRun.controlElapsed or 0)+dt
     if eggRun.active and (eggRun.urgent or eggRun.controlElapsed>=.05)then
         eggRun.urgent=false eggRun.controlElapsed=0
