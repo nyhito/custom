@@ -1,9 +1,9 @@
--- V3 | PETS POR VALOR | BUILD V3-20261216-A
--- Pets por Valor v3 | Caixas pelo valor por segundo, com filtros opcionais.
+-- V4 | PETS POR VALOR | BUILD V4-20261216-A
+-- Pets por Valor v4 | Caixa 3D, realce vermelho e avisos de um segundo.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V3"
-local BUILD = "V3-20261216-A"
+local VERSION = "V4"
+local BUILD = "V4-20261216-A"
 print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
 local request = ...
 local Players = game:GetService("Players")
@@ -12,8 +12,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV3"
-for _,id in ipairs({'PetsInfernaisV2',ID})do
+local ID = "PetsPorValorV4"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -27,7 +27,9 @@ local PETS = {
     akz = {name="AKZ",color=Color3.fromRGB(194,129,255)},
 }
 local ALIASES = {beuzebu="beuzebu",belzebu="beuzebu",beelzebu="beuzebu",abdo="abdo",akz="akz"}
-local minimum, infernalOnly, namesOnly, includeBases = 10e12, false, false, false
+local minimum, infernalOnly, namesOnly = 10e12, false, false
+local IGNORE_RADIUS = 200
+local notificationsEnabled = true
 local dirty, nearSnapshot = {}, {}
 local alive, enabled, recording = true, true, false
 local roots, records, markers, links = {}, {}, {}, {}
@@ -44,7 +46,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local badge = ui("TextLabel",{
-    Name="VersaoV3",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
+    Name="VersaoV4",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
     Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
     BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
     Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
@@ -53,7 +55,7 @@ local badge = ui("TextLabel",{
 },gui)
 task.delay(6,function()if badge.Parent then badge:Destroy()end end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local overlay = ui("Frame",{Name="CaixasPet",Size=UDim2.fromScale(1,1),BackgroundTransparency=1},gui)
+local effects=ui('Folder',{Name='PetsValorV4_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -170,8 +172,12 @@ end
 local function child(node,name)
     return node and node:FindFirstChild(name)
 end
+local function bodyOf(root)
+    if root:IsA('BasePart')then return root end
+    return child(root,'HumanoidRootPart') or (root:IsA('Model') and root.PrimaryPart)
+end
 local function overheadOf(root)
-    local main=child(root,'HumanoidRootPart') or root.PrimaryPart
+    local main=bodyOf(root)
     local over=child(child(main,'AnimalOverheadAttachment'),'AnimalOverhead')
     if over then return over end
     return root:FindFirstChild('AnimalOverhead',true)
@@ -204,7 +210,7 @@ local function read(root)
     end
     local moneyLabel=child(child(board,'CashPerSecond'),'CashPerSecond')
     local rarityLabel=child(child(board,'Rarity'),'RarityLabel')
-    local main=child(root,'HumanoidRootPart') or root.PrimaryPart
+    local main=bodyOf(root)
     local prompt=child(child(main,'PickupPoint'),'AnimalPickup')
     if not prompt then prompt=root:FindFirstChild('AnimalPickup',true)end
     local display=(prompt and prompt:IsA('ProximityPrompt') and prompt.ObjectText~='' and prompt.ObjectText)
@@ -228,7 +234,7 @@ local function read(root)
     end
     local base=inBase(root)
     local matched=income~=nil and income>=minimum and (not infernalOnly or rarity=='infernal')
-        and (not namesOnly or key~=nil) and (includeBases or not base)
+        and (not namesOnly or key~=nil) and not base
     local sources={
         'MODELO '..path(root),
         'DINHEIRO '..(moneyLabel and path(moneyLabel) or 'ausente')..' = '..tostring(moneyStr),
@@ -241,13 +247,13 @@ local function read(root)
         confirmed=matched and not egg and visible and cf~=nil and rootOf(root)==root}
 end
 
-local function add(obj,reason)
-    if not alive or obj:IsDescendantOf(gui) then return end
+local function add(obj,reason,baseline)
+    if not alive or obj:IsDescendantOf(gui) or obj:IsDescendantOf(effects) then return end
     local root=rootOf(obj)
     if not root then return end
     local record=records[root]
     if not record then
-        record={labels={},signature="",last=-10,signals={},refs={}}
+        record={labels={},signature="",last=-10,signals={},refs={},baseline=baseline==true}
         records[root]=record
         roots[#roots+1]=root
     end
@@ -255,35 +261,116 @@ local function add(obj,reason)
     record.last=-10 dirty[root]=true
     if reason then log(reason.." "..path(obj)) end
 end
-local function discover(obj)
-    if not obj.Parent or obj:IsDescendantOf(gui) then return end
-    if obj:IsA("ProximityPrompt") then add(obj)
+local function discover(obj,baseline)
+    if not obj.Parent or obj:IsDescendantOf(gui) or obj:IsDescendantOf(effects) then return end
+    if obj:IsA("ProximityPrompt") then add(obj,nil,baseline)
     elseif obj:IsA("TextLabel") or obj:IsA("TextButton") then
-        if obj:FindFirstAncestorWhichIsA("BillboardGui") then add(obj) end
-    elseif obj:IsA("Model") and (next(names(obj.Name)) or obj:GetAttribute("Rarity")~=nil) then add(obj) end
+        if obj:FindFirstAncestorWhichIsA("BillboardGui") then add(obj,nil,baseline) end
+    elseif obj:IsA("Model") and (next(names(obj.Name)) or obj:GetAttribute("Rarity")~=nil) then add(obj,nil,baseline) end
 end
 local function forgetRecord(root)
     local record=records[root]
     if record then for _,c in ipairs(record.signals)do c:Disconnect()end end
     records[root]=nil dirty[root]=nil
 end
+-- Três avisos no máximo, sem fila atrasada. Vida total de um segundo.
+local notices, noticeSerial, noticeCount = {}, 0, 0
+local noticeLayer=ui('Frame',{Name='Avisos',AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-16,0,78),
+    Size=UDim2.fromOffset(288,260),BackgroundTransparency=1,Active=false},gui)
+local function notice(data)
+    if not notificationsEnabled then return end
+    if #notices==3 then notices[1].card:Destroy()table.remove(notices,1)end
+    noticeSerial=noticeSerial+1 noticeCount=noticeCount+1
+    local card=ui('CanvasGroup',{Name='Aviso_'..noticeSerial,Size=UDim2.new(1,0,0,76),
+        BackgroundColor3=Color3.fromRGB(0,0,0),BackgroundTransparency=0,
+        BorderSizePixel=0,GroupTransparency=1,Active=false},noticeLayer)
+    ui('UICorner',{CornerRadius=UDim.new(0,12)},card)
+    ui('UIStroke',{Color=Color3.fromRGB(65,65,65),Transparency=0.3,Thickness=1},card)
+    ui('Frame',{Position=UDim2.fromOffset(0,18),Size=UDim2.fromOffset(3,40),
+        BorderSizePixel=0,BackgroundColor3=Color3.fromRGB(255,48,58)},card)
+    ui('TextLabel',{Name='Valor',Position=UDim2.fromOffset(17,10),Size=UDim2.new(1,-34,0,30),
+        BackgroundTransparency=1,Text='$'..rateText(data.income),Font=Enum.Font.GothamBold,TextSize=22,
+        TextColor3=Color3.fromRGB(255,255,255),TextXAlignment=Enum.TextXAlignment.Left,Active=false},card)
+    ui('TextLabel',{Name='Raridade',Position=UDim2.fromOffset(17,43),Size=UDim2.new(1,-34,0,20),
+        BackgroundTransparency=1,Text=data.rarityText,Font=Enum.Font.GothamMedium,TextSize=13,
+        TextColor3=Color3.fromRGB(255,255,255),TextTransparency=0.15,
+        TextXAlignment=Enum.TextXAlignment.Left,Active=false},card)
+    notices[#notices+1]={card=card,start=now}
+end
+local function tickNotices()
+    local cam=workspace.CurrentCamera
+    if cam then noticeLayer.Size=UDim2.fromOffset(math.min(288,math.max(160,cam.ViewportSize.X-32)),260)end
+    for i=#notices,1,-1 do
+        local row=notices[i]
+        local age=now-row.start
+        if age>=1 then row.card:Destroy()table.remove(notices,i)end
+    end
+    for i,row in ipairs(notices)do
+        local age=now-row.start
+        local alpha=age<0.1 and age/0.1 or (age>0.75 and (1-age)/0.25 or 1)
+        alpha=math.clamp(alpha,0,1)
+        row.card.GroupTransparency=1-alpha
+        row.card.Position=UDim2.fromOffset(math.floor(8*(1-alpha)),(i-1)*84)
+    end
+end
+local function clearNotices()
+    for _,row in ipairs(notices)do row.card:Destroy()end
+    notices={}
+end
+
+local function distanceAllowed(root,data)
+    local avatar=me.Character
+    local mine=avatar and avatar:FindFirstChild('HumanoidRootPart')
+    if not mine then return false end
+    local anchor=bodyOf(root)
+    local position=anchor and anchor.Position or (data.cf and data.cf.Position)
+    return position~=nil and (position-mine.Position).Magnitude>IGNORE_RADIUS
+end
 local function clear(root)
     local marker=markers[root]
-    if marker then marker:Destroy() markers[root]=nil end
+    if marker then marker.group:Destroy()markers[root]=nil end
 end
 local function makeBox(root,data)
-    if markers[root] then return end
-    local pet=PETS[data.key]
-    local color=pet and pet.color or Color3.fromRGB(116,242,196)
-    local box=ui('Frame',{Name='CaixaPet',BackgroundTransparency=1,BorderSizePixel=0,Visible=false},overlay)
-    ui('UIStroke',{Color=color,Thickness=2,Transparency=0},box)
-    ui('TextLabel',{Name='Nome',BackgroundTransparency=0.15,BackgroundColor3=Color3.fromRGB(12,15,23),
-        BorderSizePixel=0,Position=UDim2.new(0.5,0,0,-38),AnchorPoint=Vector2.new(0.5,0),
-        Size=UDim2.fromOffset(220,36),Text=data.name..' · '..data.rarityText..'\n$'..rateText(data.income),
-        TextColor3=color,Font=Enum.Font.GothamBold,TextSize=12},box)
-    markers[root]=box
+    local marker=markers[root]
+    local anchor=bodyOf(root)
+    if not anchor or not anchor:IsA('BasePart')then return end
+    if marker and marker.anchor~=anchor then clear(root)marker=nil end
+    if not marker then
+        local red=Color3.fromRGB(255,48,58)
+        local group=ui('Folder',{Name='PetVisual'},effects)
+        local outline=ui('SelectionBox',{Name='Caixa3D',Adornee=root,Color3=red,
+            LineThickness=0.035,SurfaceTransparency=1,Transparency=0,Visible=true},group)
+        local light=ui('Highlight',{Name='Realce',Adornee=root,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop,
+            FillColor=red,OutlineColor=red,FillTransparency=0.86,OutlineTransparency=0.15,Enabled=true},group)
+        local tag=ui('BillboardGui',{Name='ValorPet',Adornee=anchor,AlwaysOnTop=true,
+            Size=UDim2.fromOffset(180,26),Enabled=true,Active=false},group)
+        local value=ui('TextLabel',{Name='Valor',Size=UDim2.fromScale(1,1),Text='',BackgroundTransparency=1,
+            Font=Enum.Font.GothamBold,TextSize=14,TextColor3=Color3.fromRGB(255,255,255),
+            TextStrokeColor3=Color3.fromRGB(0,0,0),TextStrokeTransparency=0.2,Active=false},tag)
+        marker={group=group,box=outline,highlight=light,tag=tag,value=value,anchor=anchor}
+        markers[root]=marker
+    end
+    local text='$'..rateText(data.income)
+    if marker.value.Text~=text then marker.value.Text=text end
+    return marker
 end
-local function inspect(root,force)
+local function updateVisual(root,marker)
+    local record=records[root]
+    local data=record and record.data
+    local show=enabled and data and data.confirmed and root:IsDescendantOf(workspace)
+        and not inBase(root) and distanceAllowed(root,data)
+    marker.box.Visible=show==true
+    marker.highlight.Enabled=show==true
+    marker.tag.Enabled=show==true
+    if not show or not marker.anchor.Parent then return end
+    local cf,size=compact(root)
+    if not cf then return end
+    -- O texto usa a mesma caixa 3D que o modelo, sem conversão para pixels.
+    local top=cf:PointToWorldSpace(Vector3.new(0,size.Y/2+0.75,0))
+    marker.tag.StudsOffsetWorldSpace=top-marker.anchor.Position
+end
+
+local function inspect(root,force,silent)
     local record=records[root]
     if not record or not root:IsDescendantOf(workspace) then clear(root) return end
     local ok,data=safe(read,root)
@@ -309,17 +396,24 @@ local function inspect(root,force)
             .." por_segundo="..rateText(data.income).." confirmado="..tostring(data.confirmed))
         for _,line in ipairs(data.sources)do log(line)end
     end
-    if enabled and data.confirmed then
-        if record.boxKey~=signature then clear(root) record.boxKey=signature end
-        makeBox(root,data)
+    if record.baseline and not record.firstRead and data.confirmed then record.notified=true end
+    record.firstRead=true
+    local qualifies=data.confirmed and not inBase(root) and distanceAllowed(root,data)
+    if qualifies then
+        if not record.notified then
+            if not silent and notificationsEnabled then notice(data)end
+            record.notified=true
+        end
+        if enabled then makeBox(root,data)else clear(root)end
     else clear(root)end
+
 end
 local function report()
     recording=false
     local result={'PETS POR VALOR '..VERSION..' | BUILD='..BUILD..' | PlaceId='..game.PlaceId,
-        'Candidatos='..#roots..' erros='..errors..' leituras_antigas_descartadas='..omitted,
+        'Candidatos='..#roots..' erros='..errors..' avisos='..noticeCount..' leituras_antigas_descartadas='..omitted,
         'Minimo='..rateText(minimum)..' raridade='..(infernalOnly and 'Infernal' or 'Todas')
-            ..' nomes='..(namesOnly and '3 iniciais' or 'Todos')..' bases='..tostring(includeBases),
+            ..' nomes='..(namesOnly and '3 iniciais' or 'Todos')..' bases=excluidas raio_ignorado='..IGNORE_RADIUS,
         'Valor lido do CashPerSecond dentro do AnimalOverhead. SelfDestructTimer nao e dinheiro.',
         '-- ULTIMA LEITURA PERTO / INTERACAO --'}
     for _,line in ipairs(nearSnapshot)do result[#result+1]=line end
@@ -352,7 +446,7 @@ local minBox=ui('TextBox',{Name='Minimo',Text='10',PlaceholderText='10',ClearTex
 ui('UICorner',{CornerRadius=UDim.new(0,7)},minBox)
 local rarityButton=button('Raridade Todas',166,84,134)
 local namesButton=button('Nomes Todos',12,125,140)
-local basesButton=button('Bases OFF',160,125,140)
+local noticesButton=button('Avisos ON',160,125,140)
 local nearButton=button('Ler perto',12,166,88)
 local miniButton=button('Ocultar',108,166,92)
 status=ui('TextLabel',{Text='Mínimo 10T/s · Todos',Position=UDim2.fromOffset(12,204),Size=UDim2.fromOffset(288,16),
@@ -360,7 +454,7 @@ status=ui('TextLabel',{Text='Mínimo 10T/s · Todos',Position=UDim2.fromOffset(1
 local mini=button('Pets',12,130,60,gui)
 mini.Visible=false
 local function refreshFilters()
-    for _,root in ipairs(roots)do inspect(root)end
+    for _,root in ipairs(roots)do inspect(root,false,true)end
 end
 connect(minBox.FocusLost,function()
     local value=parseMoney(minBox.Text,'T',false)
@@ -377,10 +471,10 @@ connect(namesButton.Activated,function()
     namesButton.Text=namesOnly and 'Nomes 3 iniciais' or 'Nomes Todos'
     refreshFilters()
 end)
-connect(basesButton.Activated,function()
-    includeBases=not includeBases
-    basesButton.Text=includeBases and 'Bases ON' or 'Bases OFF'
-    refreshFilters()
+connect(noticesButton.Activated,function()
+    notificationsEnabled=not notificationsEnabled
+    noticesButton.Text=notificationsEnabled and 'Avisos ON' or 'Avisos OFF'
+    if not notificationsEnabled then clearNotices()end
 end)
 
 local function showReport()
@@ -462,10 +556,10 @@ end)
 connect(Prompts.PromptTriggered,function(prompt,player)
     if player==me then onPrompt(prompt,"INTERACAO_CONCLUIDA_LOCAL")end
 end)
-for _,scope in ipairs({workspace,playerGui})do connect(scope.DescendantAdded,discover)end
+for _,scope in ipairs({workspace,playerGui})do connect(scope.DescendantAdded,function(obj)discover(obj,false)end)end
 connect(espButton.Activated,function()
     enabled=not enabled espButton.Text=enabled and "ESP ON" or "ESP OFF"
-    for _,root in ipairs(roots)do inspect(root)end
+    for _,root in ipairs(roots)do inspect(root,false,true)end
 end)
 connect(capture.Activated,startRecord)
 connect(reportButton.Activated,showReport)
@@ -492,6 +586,8 @@ local function close()
     for _,c in ipairs(links)do c:Disconnect()end
     for root in pairs(markers)do clear(root)end
     for root in pairs(records)do forgetRecord(root)end
+    clearNotices()
+    effects:Destroy()
     gui:Destroy()
 end
 connect(unload.Event,close)
@@ -499,6 +595,7 @@ connect(closeButton.Activated,close)
 connect(gui.Destroying,close)
 connect(Run.Heartbeat,function(dt)
     now=now+dt elapsed=elapsed+dt
+    tickNotices()
     if recording and now>=expires then recording=false end
     capture.Text=recording and ("Parar "..math.max(0,math.ceil(expires-now))) or "Gravar 45 s"
     if elapsed<0.1 then return end
@@ -520,37 +617,19 @@ connect(Run.Heartbeat,function(dt)
     end
     shownCount=0
     for _ in pairs(markers)do shownCount=shownCount+1 end
-    status.Text=shownCount.." marcados · mínimo "..rateText(minimum).." · "..errors.." erros"
+    status.Text=shownCount.." marcados · mínimo "..rateText(minimum).." · >"..IGNORE_RADIUS.." studs"
 end)
 connect(Run.RenderStepped,function()
-    local cam=workspace.CurrentCamera
-    if not cam then return end
-    for root,box in pairs(markers)do
-        box.Visible=false
-        local cf,size=compact(root)
-        if cf then
-            local minX,minY,maxX,maxY=math.huge,math.huge,-math.huge,-math.huge
-            local allFront=true
-            for x=-1,1,2 do for y=-1,1,2 do for z=-1,1,2 do
-                local point=cam:WorldToViewportPoint(cf:PointToWorldSpace(Vector3.new(size.X*x/2,size.Y*y/2,size.Z*z/2)))
-                if point.Z<=0.1 then allFront=false end
-                minX=math.min(minX,point.X) minY=math.min(minY,point.Y)
-                maxX=math.max(maxX,point.X) maxY=math.max(maxY,point.Y)
-            end end end
-            local view=cam.ViewportSize
-            if allFront and maxX>=0 and maxY>=0 and minX<=view.X and minY<=view.Y then
-                box.Position=UDim2.fromOffset(minX,minY)
-                box.Size=UDim2.fromOffset(math.max(4,maxX-minX),math.max(4,maxY-minY))
-                box.Visible=enabled
-            end
-        end
+    for root,marker in pairs(markers)do
+        local ok=safe(updateVisual,root,marker)
+        if not ok then clear(root)end
     end
 end)
 task.defer(function()
     for _,scope in ipairs({workspace,playerGui})do
         for i,obj in ipairs(scope:GetDescendants())do
             if not alive then return end
-            discover(obj)
+            discover(obj,true)
             if i%400==0 then Run.Heartbeat:Wait()end
         end
     end
