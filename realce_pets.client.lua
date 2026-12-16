@@ -1,10 +1,10 @@
--- V2 | PETS INFERNAIS | BUILD V2-20261216-B
--- Pets Infernais v2 | diagnóstico local + caixa para espécimes já presentes no mapa.
+-- V3 | PETS POR VALOR | BUILD V3-20261216-A
+-- Pets por Valor v3 | Caixas pelo valor por segundo, com filtros opcionais.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V2"
-local BUILD = "V2-20261216-B"
-print("[Pets Infernais] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
+local VERSION = "V3"
+local BUILD = "V3-20261216-A"
+print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
 local request = ...
 local Players = game:GetService("Players")
 local Run = game:GetService("RunService")
@@ -12,11 +12,13 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsInfernaisV2"
-local old = playerGui:FindFirstChild(ID)
-if old then
-    local unload = old:FindFirstChild("Unload")
-    if unload and unload:IsA("BindableEvent") then unload:Fire() else old:Destroy() end
+local ID = "PetsPorValorV3"
+for _,id in ipairs({'PetsInfernaisV2',ID})do
+    local old=playerGui:FindFirstChild(id)
+    if old then
+        local unload=old:FindFirstChild('Unload')
+        if unload and unload:IsA('BindableEvent')then unload:Fire()else old:Destroy()end
+    end
 end
 if request == "off" then return end
 local PETS = {
@@ -25,9 +27,8 @@ local PETS = {
     akz = {name="AKZ",color=Color3.fromRGB(194,129,255)},
 }
 local ALIASES = {beuzebu="beuzebu",belzebu="beuzebu",beelzebu="beuzebu",abdo="abdo",akz="akz"}
-local RARITIES = {infernal=true,inferno=true,cosmic=true,cosmico=true,common=true,rare=true,
-    epic=true,legendary=true,mythic=true,secret=true,divine=true,celestial=true}
-local LIMIT = 72
+local minimum, infernalOnly, namesOnly, includeBases = 10e12, false, false, false
+local dirty, nearSnapshot = {}, {}
 local alive, enabled, recording = true, true, false
 local roots, records, markers, links = {}, {}, {}, {}
 local now, elapsed, cursor, shownCount = 0, 0, 1, 0
@@ -43,10 +44,10 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local badge = ui("TextLabel",{
-    Name="VersaoV2",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
+    Name="VersaoV3",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
     Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
     BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
-    Text="PETS INFERNAIS "..VERSION.." | "..BUILD,TextSize=14,
+    Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
     Font=Enum.Font.GothamBold,TextColor3=Color3.fromRGB(158,238,193),
     Active=false,
 },gui)
@@ -73,13 +74,6 @@ local function one(set)
     for name in pairs(set) do if k then return nil,true end k=name end
     return k,false
 end
-local function rarities(text)
-    local found={}
-    for word in normalize(text):gmatch("%S+") do
-        if RARITIES[word] then found[(word=="inferno" and "infernal") or word]=true end
-    end
-    return found
-end
 local function path(obj)
     local ok,s=pcall(function()return obj:GetFullName()end)
     return ok and s:sub(1,240) or "removido"
@@ -89,17 +83,17 @@ local function clean(value)
 end
 local function log(text)
     if not recording then return end
-    if #lines>=260 then omitted=omitted+1 return end
+    if #lines>=300 then table.remove(lines,1)omitted=omitted+1 end
     lines[#lines+1]=string.format("+%.2f %s",now,clean(text))
 end
 local containers={map=true,mapa=true,world=true,pets=true,animals=true,arena=true,characters=true,
-    spawnedpets=true,livepets=true,npcs=true,eggs=true,workspace=true}
+    spawnedpets=true,livepets=true,npcs=true,eggs=true,workspace=true,placedanimals=true,plots=true}
 local function isEgg(obj)
     if obj:GetAttribute("IsEgg")==true or obj:GetAttribute("Hatching")==true
         or obj:GetAttribute("Hatched")==false or obj:GetAttribute("IsHatched")==false then return true end
     local s=normalize(obj.Name):gsub(" ","")
     return s=="egg" or s=="ovo" or s:match("^egg%d*$") or s:match("^ovo%d*$")
-        or s=="eggmodel" or s=="petegg"
+        or s:match("egg%d*$") or s:match("ovo%d*$") or s=="eggmodel" or s=="petegg"
 end
 local function bounding(root)
     if root:IsA("BasePart") then return root.CFrame,root.Size end
@@ -108,7 +102,7 @@ end
 local function compact(root)
     local ok,cf,size=pcall(bounding,root)
     if not ok then return end
-    if size.X<=0 or size.Y<=0 or size.Z<=0 or math.max(size.X,size.Y,size.Z)>48 then return end
+    if size.X<=0 or size.Y<=0 or size.Z<=0 then return end
     return cf,size
 end
 local function rootOf(obj)
@@ -129,91 +123,136 @@ local function rootOf(obj)
     end
     return chosen or base
 end
-local function allowedField(name)
-    local key=normalize(name):gsub(" ","")
-    return key:find("pet",1,true) or key:find("name",1,true) or key:find("rar",1,true)
-        or key:find("mutation",1,true) or key:find("variant",1,true) or key:find("tier",1,true)
-        or key:find("species",1,true) or key:find("hatch",1,true) or key:find("isegg",1,true)
-        or key=="type" or key=="nome" or key=="form"
+local function decimal(text)
+    local c,d=0,0
+    for _ in text:gmatch(',')do c=c+1 end
+    for _ in text:gmatch('%.')do d=d+1 end
+    if c>0 and d>0 then
+        local comma=text:match('.*(),') or 0
+        local dot=text:match('.*()%.') or 0
+        if comma>dot then text=text:gsub('%.',''):gsub(',','.') else text=text:gsub(',','') end
+    elseif c>1 then text=text:gsub(',','')
+    elseif d>1 then text=text:gsub('%.','')
+    elseif c==1 then
+        local before,after=text:match('^(%d+),(%d+)$')
+        if before and #after==3 then text=before..after else text=text:gsub(',','.')end
+    end
+    return tonumber(text)
+end
+local UNITS={['']=1,K=1e3,M=1e6,B=1e9,T=1e12,QA=1e15,QI=1e18}
+local function parseMoney(value,defaultUnit,needRate)
+    if type(value)~='string' then return end
+    local s=value:gsub('<.->',''):gsub('\194\160',''):upper():gsub('%s+','')
+    s=s:gsub('^R%$',''):gsub('^%$','')
+    if needRate and not s:match('/S$') then return end
+    s=s:gsub('/S$','')
+    local digits,unit=s:match('^([%d][%d%.,]*)([A-Z]*)$')
+    if not digits then return end
+    if unit=='' and defaultUnit then unit=defaultUnit end
+    local n=decimal(digits)
+    local scale=UNITS[unit]
+    if not n or not scale or n<0 then return end
+    n=n*scale
+    if n~=n or n==math.huge then return end
+    return n
+end
+local function rateText(value)
+    if not value then return '?'end
+    local unit,scale='',1
+    if value>=1e18 then unit,scale='Qi',1e18
+    elseif value>=1e15 then unit,scale='Qa',1e15
+    elseif value>=1e12 then unit,scale='T',1e12
+    elseif value>=1e9 then unit,scale='B',1e9
+    elseif value>=1e6 then unit,scale='M',1e6
+    elseif value>=1e3 then unit,scale='K',1e3 end
+    return string.format('%.2f%s/s',value/scale,unit)
+end
+local function child(node,name)
+    return node and node:FindFirstChild(name)
+end
+local function overheadOf(root)
+    local main=child(root,'HumanoidRootPart') or root.PrimaryPart
+    local over=child(child(main,'AnimalOverheadAttachment'),'AnimalOverhead')
+    if over then return over end
+    return root:FindFirstChild('AnimalOverhead',true)
+end
+local function inBase(root)
+    local node=root.Parent
+    while node and node~=workspace do
+        if node.Name=='PlacedAnimals' or (node.Name=='Plots' and node.Parent==workspace) then return true end
+        node=node.Parent
+    end
+    return false
+end
+local function canonRarity(text)
+    if type(text)~='string' then return end
+    local s=normalize(text):gsub(' ','')
+    if s=='' then return end
+    if s=='inferno' then return 'infernal' end
+    return s
 end
 local function read(root)
-    local n,r,sources,prompts,visible = {},{},{},0,false
-    local nodes=root:GetDescendants()
-    table.insert(nodes,1,root)
-    local function evidence(value,source,kind)
-        if type(value)~="string" or #value>220 then return end
-        local nn,rr=names(value),rarities(value)
-        for k in pairs(nn)do n[k]=true end
-        for k in pairs(rr)do r[k]=true end
-        if #sources<38 then sources[#sources+1]=kind.." "..path(source).." = "..clean(value) end
-    end
-    local egg=false
-    for i,obj in ipairs(nodes)do
-        if i>320 then break end
-        if obj==root or (obj:IsA("Model") and not containers[normalize(obj.Name)]) then
-            evidence(obj.Name,obj,"NOME")
-            if isEgg(obj) then egg=true end
-        end
-        if obj:IsA("BasePart") and obj.Transparency<1 and obj.LocalTransparencyModifier<1 then visible=true end
-        if obj:IsA("ProximityPrompt") then
-            prompts=prompts+1
-            evidence(obj.ObjectText,obj,"OBJETO")
-            if #sources<38 then sources[#sources+1]="ACAO "..clean(obj.ActionText).." segurar="..tostring(obj.HoldDuration)
-                .." alcance="..tostring(obj.MaxActivationDistance).." ativo="..tostring(obj.Enabled) end
-        elseif obj:IsA("TextLabel") or obj:IsA("TextButton") then
-            local board=obj:FindFirstAncestorWhichIsA("BillboardGui")
-            if board and board.Enabled then evidence(obj.Text,obj,"ETIQUETA") end
-        elseif obj:IsA("StringValue") and allowedField(obj.Name) then evidence(obj.Value,obj,"VALOR") end
-        if obj==root or obj:IsA("Model") or obj:IsA("BasePart") then
-            for key,value in pairs(obj:GetAttributes()) do
-                if allowedField(key) then evidence(value,obj,"ATR "..key) end
-            end
-        end
-    end
-    -- Uma etiqueta em PlayerGui pode apontar para a peça via Adornee.
     local record=records[root]
-    if record then
+    local board=overheadOf(root)
+    if not board and record then
         for label in pairs(record.labels)do
-            if not label.Parent then record.labels[label]=nil
-            else
-                local board=label:FindFirstAncestorWhichIsA("BillboardGui")
-                if board and board.Enabled and rootOf(label)==root then evidence(label.Text,label,"ETIQUETA_EXTERNA") end
-            end
+            if label.Parent and rootOf(label)==root then
+                local b=label:FindFirstAncestorWhichIsA('BillboardGui')
+                if b and b.Name=='AnimalOverhead' then board=b break end
+            else record.labels[label]=nil end
         end
     end
-    local key,ambiguous=one(n)
-    local rarity,rarityAmbiguous=one(r)
+    local moneyLabel=child(child(board,'CashPerSecond'),'CashPerSecond')
+    local rarityLabel=child(child(board,'Rarity'),'RarityLabel')
+    local main=child(root,'HumanoidRootPart') or root.PrimaryPart
+    local prompt=child(child(main,'PickupPoint'),'AnimalPickup')
+    if not prompt then prompt=root:FindFirstChild('AnimalPickup',true)end
+    local display=(prompt and prompt:IsA('ProximityPrompt') and prompt.ObjectText~='' and prompt.ObjectText)
+        or root:GetAttribute('DisplayName') or root.Name
+    display=clean(display)
+    local key=one(names(display)) or one(names(root.Name))
+    local rarityAttr=root:GetAttribute('Rarity')
+    local rarityStr=type(rarityAttr)=='string' and rarityAttr or (rarityLabel and rarityLabel.Text)
+    local rarity=canonRarity(rarityStr)
+    local moneyStr=moneyLabel and (moneyLabel:IsA('TextLabel') or moneyLabel:IsA('TextButton')) and moneyLabel.Text
+    local income=parseMoney(moneyStr,nil,true)
     local cf,size=compact(root)
-    return {key=key,rarity=rarity,ambiguous=ambiguous or rarityAmbiguous,egg=egg,visible=visible,
-        confirmed=key and rarity=="infernal" and not ambiguous and not rarityAmbiguous and not egg and visible
-            and cf~=nil and rootOf(root)==root,
-        sources=sources,prompts=prompts,cf=cf,size=size,truncated=#nodes>320}
+    local egg=isEgg(root)
+    local visible=false
+    if root:IsA('BasePart') then
+        visible=root.Transparency<1 and root.LocalTransparencyModifier<1
+    elseif main then
+        for _,part in ipairs(root:GetDescendants())do
+            if part:IsA('BasePart') and part.Transparency<1 and part.LocalTransparencyModifier<1 then visible=true break end
+        end
+    end
+    local base=inBase(root)
+    local matched=income~=nil and income>=minimum and (not infernalOnly or rarity=='infernal')
+        and (not namesOnly or key~=nil) and (includeBases or not base)
+    local sources={
+        'MODELO '..path(root),
+        'DINHEIRO '..(moneyLabel and path(moneyLabel) or 'ausente')..' = '..tostring(moneyStr),
+        'RARIDADE '..tostring(rarityStr)..' origem='..(rarityAttr and 'atributo Rarity' or 'RarityLabel'),
+        'LOCAL '..(base and 'base' or 'mapa'),
+    }
+    if prompt then sources[#sources+1]='INTERACAO '..clean(prompt.ActionText)..' '..clean(prompt.ObjectText)end
+    return {key=key,name=display,rarity=rarity,rarityText=rarityStr or '?',income=income,moneyText=moneyStr,
+        egg=egg,base=base,cf=cf,size=size,sources=sources,rateLabel=moneyLabel,rarityLabel=rarityLabel,prompt=prompt,
+        confirmed=matched and not egg and visible and cf~=nil and rootOf(root)==root}
 end
+
 local function add(obj,reason)
     if not alive or obj:IsDescendantOf(gui) then return end
     local root=rootOf(obj)
     if not root then return end
     local record=records[root]
     if not record then
-        if #roots>=LIMIT then
-            -- Abre espaço para uma interação nova sem descartar um alvo confirmado.
-            for i,candidate in ipairs(roots)do
-                local data=records[candidate].data
-                if not records[candidate].pinned and (not data or not data.key) then
-                    if markers[candidate]then markers[candidate]:Destroy()markers[candidate]=nil end
-                    records[candidate]=nil table.remove(roots,i)
-                    break
-                end
-            end
-            if #roots>=LIMIT then log("LIMITE_CANDIDATOS 72") return end
-        end
-        record={labels={},signature="",last=-10,pinned=next(names(root.Name))~=nil}
+        record={labels={},signature="",last=-10,signals={},refs={}}
         records[root]=record
         roots[#roots+1]=root
     end
     if obj:IsA("TextLabel") or obj:IsA("TextButton") then record.labels[obj]=true end
-    record.last=-10
-    if obj:IsA("ProximityPrompt") and next(names(obj.ObjectText)) then record.pinned=true end
+    record.last=-10 dirty[root]=true
     if reason then log(reason.." "..path(obj)) end
 end
 local function discover(obj)
@@ -221,7 +260,12 @@ local function discover(obj)
     if obj:IsA("ProximityPrompt") then add(obj)
     elseif obj:IsA("TextLabel") or obj:IsA("TextButton") then
         if obj:FindFirstAncestorWhichIsA("BillboardGui") then add(obj) end
-    elseif obj:IsA("Model") and next(names(obj.Name)) then add(obj) end
+    elseif obj:IsA("Model") and (next(names(obj.Name)) or obj:GetAttribute("Rarity")~=nil) then add(obj) end
+end
+local function forgetRecord(root)
+    local record=records[root]
+    if record then for _,c in ipairs(record.signals)do c:Disconnect()end end
+    records[root]=nil dirty[root]=nil
 end
 local function clear(root)
     local marker=markers[root]
@@ -230,12 +274,13 @@ end
 local function makeBox(root,data)
     if markers[root] then return end
     local pet=PETS[data.key]
-    local box=ui("Frame",{Name="Caixa_"..pet.name,BackgroundTransparency=1,BorderSizePixel=0,Visible=false},overlay)
-    ui("UIStroke",{Color=pet.color,Thickness=2,Transparency=0},box)
-    ui("TextLabel",{Name="Nome",BackgroundTransparency=0.15,BackgroundColor3=Color3.fromRGB(12,15,23),
-        BorderSizePixel=0,Position=UDim2.new(0.5,0,0,-24),AnchorPoint=Vector2.new(0.5,0),
-        Size=UDim2.fromOffset(160,22),Text=pet.name.." · Infernal",TextColor3=pet.color,
-        Font=Enum.Font.GothamBold,TextSize=13},box)
+    local color=pet and pet.color or Color3.fromRGB(116,242,196)
+    local box=ui('Frame',{Name='CaixaPet',BackgroundTransparency=1,BorderSizePixel=0,Visible=false},overlay)
+    ui('UIStroke',{Color=color,Thickness=2,Transparency=0},box)
+    ui('TextLabel',{Name='Nome',BackgroundTransparency=0.15,BackgroundColor3=Color3.fromRGB(12,15,23),
+        BorderSizePixel=0,Position=UDim2.new(0.5,0,0,-38),AnchorPoint=Vector2.new(0.5,0),
+        Size=UDim2.fromOffset(220,36),Text=data.name..' · '..data.rarityText..'\n$'..rateText(data.income),
+        TextColor3=color,Font=Enum.Font.GothamBold,TextSize=12},box)
     markers[root]=box
 end
 local function inspect(root,force)
@@ -244,33 +289,48 @@ local function inspect(root,force)
     local ok,data=safe(read,root)
     if not ok then return end
     record.data,record.last=data,now
-    local signature=tostring(data.key).."/"..tostring(data.rarity).."/"..tostring(data.confirmed).."/"..tostring(data.ambiguous)
+    -- Reagir ao dinheiro, nome e raridade sem esperar outra interação Ride.
+    local refs={data.rateLabel or false,data.rarityLabel or false,data.prompt or false}
+    local changed=not record.bound
+    for i=1,3 do if refs[i]~=record.refs[i]then changed=true end end
+    if changed then
+        for _,c in ipairs(record.signals)do c:Disconnect()end
+        record.signals,record.refs,record.bound={},refs,true
+        local function touch()if alive and records[root]==record then dirty[root]=true end end
+        local function watch(signal)record.signals[#record.signals+1]=signal:Connect(touch)end
+        watch(root.AttributeChanged)watch(root:GetPropertyChangedSignal('Name'))watch(root.AncestryChanged)
+        for i=1,2 do if refs[i]then watch(refs[i]:GetPropertyChangedSignal('Text'))end end
+        if refs[3]then watch(refs[3]:GetPropertyChangedSignal('ObjectText'))end
+    end
+    local signature=data.name.."/"..tostring(data.rarity).."/"..tostring(data.income).."/"..tostring(data.confirmed).."/"..tostring(data.base)
     if force or record.signature~=signature then
         record.signature=signature
-        log("ALVO "..path(root).." nome="..tostring(data.key).." raridade="..tostring(data.rarity)
-            .." confirmado="..tostring(data.confirmed).." ambiguo="..tostring(data.ambiguous))
+        log("ALVO "..path(root).." nome="..data.name.." raridade="..tostring(data.rarity)
+            .." por_segundo="..rateText(data.income).." confirmado="..tostring(data.confirmed))
         for _,line in ipairs(data.sources)do log(line)end
-        if data.truncated then log("AMOSTRA_LIMITADA 320 objetos")end
     end
     if enabled and data.confirmed then
-        if record.boxKey~=data.key then clear(root) record.boxKey=data.key end
+        if record.boxKey~=signature then clear(root) record.boxKey=signature end
         makeBox(root,data)
     else clear(root)end
 end
 local function report()
     recording=false
-    local result={"PETS INFERNAIS DIAG "..VERSION.." | BUILD="..BUILD.." | PlaceId="..game.PlaceId,"Alvos="..#roots.." limite_alvos="..LIMIT.." erros="..errors.." omitidos="..omitted,
-        "Nomes aceitos Beuzebu/Belzebu, Abdo, AKZ. Apenas Infernal/Inferno confirmado.",
-        "Leitura local de interacoes, etiquetas e atributos. Ausencia de dado nao confirma ausencia do pet.",
-        "Nao usa a animacao de abertura da tela. Nao observa remotes nem scripts. Nao interage automaticamente.",
-        "Uma caixa exige nome e raridade no mesmo modelo. Agrupamento ainda precisa de validacao no jogo.","-- LEITURAS --"}
+    local result={'PETS POR VALOR '..VERSION..' | BUILD='..BUILD..' | PlaceId='..game.PlaceId,
+        'Candidatos='..#roots..' erros='..errors..' leituras_antigas_descartadas='..omitted,
+        'Minimo='..rateText(minimum)..' raridade='..(infernalOnly and 'Infernal' or 'Todas')
+            ..' nomes='..(namesOnly and '3 iniciais' or 'Todos')..' bases='..tostring(includeBases),
+        'Valor lido do CashPerSecond dentro do AnimalOverhead. SelfDestructTimer nao e dinheiro.',
+        '-- ULTIMA LEITURA PERTO / INTERACAO --'}
+    for _,line in ipairs(nearSnapshot)do result[#result+1]=line end
+    result[#result+1]='-- EVENTOS RECENTES --'
     for _,line in ipairs(lines)do result[#result+1]=line end
     return table.concat(result,"\n")
 end
 local panel=ui("Frame",{Name="Painel",AnchorPoint=Vector2.new(0.5,1),Position=UDim2.new(0.5,0,1,-104),
-    Size=UDim2.fromOffset(312,138),BackgroundColor3=Color3.fromRGB(18,21,30),BorderSizePixel=0},gui)
+    Size=UDim2.fromOffset(312,224),BackgroundColor3=Color3.fromRGB(18,21,30),BorderSizePixel=0},gui)
 ui("UICorner",{CornerRadius=UDim.new(0,12)},panel)
-local title=ui("TextLabel",{Text="Pets Infernais · "..VERSION,Position=UDim2.fromOffset(12,6),Size=UDim2.fromOffset(240,28),
+local title=ui("TextLabel",{Text="Pets por Valor · "..VERSION,Position=UDim2.fromOffset(12,6),Size=UDim2.fromOffset(240,28),
     BackgroundTransparency=1,TextColor3=Color3.fromRGB(240,244,255),Font=Enum.Font.GothamBold,TextSize=16,
     TextXAlignment=Enum.TextXAlignment.Left,Active=true},panel)
 local function button(text,x,y,width,parent)
@@ -280,16 +340,49 @@ local function button(text,x,y,width,parent)
     ui("UICorner",{CornerRadius=UDim.new(0,7)},obj)
     return obj
 end
-local closeButton=button("×",270,6,30)
-local espButton=button("ESP ON",12,43,88)
-local capture=button("Gravar 45 s",108,43,92)
-local reportButton=button("Relatório",208,43,92)
-local nearButton=button("Ler perto",12,84,88)
-local miniButton=button("Ocultar",108,84,92)
-status=ui("TextLabel",{Text="Aproxime-se até aparecer Ride",Position=UDim2.fromOffset(12,119),Size=UDim2.fromOffset(288,16),
+local closeButton=button('×',270,6,30)
+local espButton=button('ESP ON',12,43,88)
+local capture=button('Gravar 45 s',108,43,92)
+local reportButton=button('Relatório',208,43,92)
+ui('TextLabel',{Text='Mín. T/s',Position=UDim2.fromOffset(12,86),Size=UDim2.fromOffset(74,28),
+    BackgroundTransparency=1,TextColor3=Color3.fromRGB(225,236,251),Font=Enum.Font.Gotham,TextSize=13},panel)
+local minBox=ui('TextBox',{Name='Minimo',Text='10',PlaceholderText='10',ClearTextOnFocus=false,
+    Position=UDim2.fromOffset(88,84),Size=UDim2.fromOffset(70,32),BackgroundColor3=Color3.fromRGB(32,40,58),
+    BorderSizePixel=0,TextColor3=Color3.fromRGB(235,242,255),Font=Enum.Font.GothamBold,TextSize=14},panel)
+ui('UICorner',{CornerRadius=UDim.new(0,7)},minBox)
+local rarityButton=button('Raridade Todas',166,84,134)
+local namesButton=button('Nomes Todos',12,125,140)
+local basesButton=button('Bases OFF',160,125,140)
+local nearButton=button('Ler perto',12,166,88)
+local miniButton=button('Ocultar',108,166,92)
+status=ui('TextLabel',{Text='Mínimo 10T/s · Todos',Position=UDim2.fromOffset(12,204),Size=UDim2.fromOffset(288,16),
     BackgroundTransparency=1,TextColor3=Color3.fromRGB(174,190,218),Font=Enum.Font.Gotham,TextSize=11},panel)
-local mini=button("Pets",12,130,60,gui)
+local mini=button('Pets',12,130,60,gui)
 mini.Visible=false
+local function refreshFilters()
+    for _,root in ipairs(roots)do inspect(root)end
+end
+connect(minBox.FocusLost,function()
+    local value=parseMoney(minBox.Text,'T',false)
+    if value then minimum=value else minBox.Text=string.format('%.4g',minimum/1e12)end
+    refreshFilters()
+end)
+connect(rarityButton.Activated,function()
+    infernalOnly=not infernalOnly
+    rarityButton.Text=infernalOnly and 'Só Infernal' or 'Raridade Todas'
+    refreshFilters()
+end)
+connect(namesButton.Activated,function()
+    namesOnly=not namesOnly
+    namesButton.Text=namesOnly and 'Nomes 3 iniciais' or 'Nomes Todos'
+    refreshFilters()
+end)
+connect(basesButton.Activated,function()
+    includeBases=not includeBases
+    basesButton.Text=includeBases and 'Bases ON' or 'Bases OFF'
+    refreshFilters()
+end)
+
 local function showReport()
     local text=report()
     if popup then popup:Destroy()end
@@ -310,13 +403,14 @@ local function startRecord()
     if recording then recording=false return end
     lines,omitted,errors={},0,0
     recording,expires=true,now+45
-    for _,root in ipairs(roots)do inspect(root,true)end
+    for _,root in ipairs(roots)do dirty[root]=true end
 end
 local function readNear()
     local ch=me.Character
     local rootPart=ch and ch:FindFirstChild("HumanoidRootPart")
     if not rootPart then return end
     if not recording then startRecord()end
+    nearSnapshot={}
     local scored={}
     for _,root in ipairs(roots)do
         if root:IsDescendantOf(workspace)then
@@ -331,8 +425,15 @@ local function readNear()
     if #scored==0 then log("PERTO sem candidato de interacao/etiqueta ate 45 studs")end
     for i=1,math.min(3,#scored)do
         local item=scored[i]
-        log(string.format("PERTO d=%.1f %s",item.d,path(item.root)))
+        local title=string.format('PERTO d=%.1f %s',item.d,path(item.root))
+        log(title)
         inspect(item.root,true)
+        nearSnapshot[#nearSnapshot+1]=title
+        local data=records[item.root]and records[item.root].data
+        if data then
+            nearSnapshot[#nearSnapshot+1]='NOME '..data.name..' | VALOR '..rateText(data.income)..' | RARIDADE '..data.rarityText
+            for _,line in ipairs(data.sources)do nearSnapshot[#nearSnapshot+1]=line end
+        end
         local node=item.root.Parent
         for _=1,3 do
             if not node or node==workspace then break end
@@ -345,7 +446,14 @@ local function onPrompt(prompt,reason)
     if not prompt:IsDescendantOf(workspace)then return end
     add(prompt,reason)
     local root=rootOf(prompt)
-    if root then inspect(root,true)end
+    if root then
+        inspect(root,true)
+        local data=records[root]and records[root].data
+        if data then
+            nearSnapshot={reason..' '..path(root),'NOME '..data.name..' | VALOR '..rateText(data.income)..' | RARIDADE '..data.rarityText}
+            for _,line in ipairs(data.sources)do nearSnapshot[#nearSnapshot+1]=line end
+        end
+    end
 end
 connect(Prompts.PromptShown,function(prompt)onPrompt(prompt,"INTERACAO_VISIVEL")end)
 connect(Prompts.PromptButtonHoldBegan,function(prompt,player)
@@ -383,6 +491,7 @@ local function close()
     alive=false
     for _,c in ipairs(links)do c:Disconnect()end
     for root in pairs(markers)do clear(root)end
+    for root in pairs(records)do forgetRecord(root)end
     gui:Destroy()
 end
 connect(unload.Event,close)
@@ -400,18 +509,18 @@ connect(Run.Heartbeat,function(dt)
         if cursor>#roots then cursor=1 end
         local root=roots[cursor]
         if not root:IsDescendantOf(workspace)then
-            clear(root)records[root]=nil table.remove(roots,cursor)
+            clear(root)forgetRecord(root)table.remove(roots,cursor)
         else
             cursor=cursor+1
-            if now-records[root].last>=0.5 then
-                inspect(root) processed=processed+1
+            if dirty[root] or now-records[root].last>=1 then
+                dirty[root]=nil inspect(root) processed=processed+1
                 if processed>=6 then break end
             end
         end
     end
     shownCount=0
     for _ in pairs(markers)do shownCount=shownCount+1 end
-    status.Text=shownCount.." infernais marcados · "..#roots.." candidatos · "..errors.." erros"
+    status.Text=shownCount.." marcados · mínimo "..rateText(minimum).." · "..errors.." erros"
 end)
 connect(Run.RenderStepped,function()
     local cam=workspace.CurrentCamera
@@ -437,7 +546,6 @@ connect(Run.RenderStepped,function()
         end
     end
 end)
-startRecord()
 task.defer(function()
     for _,scope in ipairs({workspace,playerGui})do
         for i,obj in ipairs(scope:GetDescendants())do
