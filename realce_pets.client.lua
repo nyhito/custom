@@ -1,9 +1,9 @@
--- V14 | PETS POR VALOR | BUILD V14-20261216-A
--- Pets por Valor v14 | Ir ao pet por valor, Auto Egg, ESP, avisos e clique ×2.
+-- V15 | PETS POR VALOR | BUILD V15-20261216-A
+-- Pets por Valor v15 | Auto Egg Galaxy com preparação, Ir ao Pet, ESP, avisos e clique ×2.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V14"
-local BUILD = "V14-20261216-A"
+local VERSION = "V15"
+local BUILD = "V15-20261216-A"
 print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
 local request = ...
 local Players = game:GetService("Players")
@@ -12,8 +12,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV14"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13',ID})do
+local ID = "PetsPorValorV15"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -31,6 +31,7 @@ local minimum, infernalOnly, namesOnly = 10e12, false, false
 local notificationsEnabled = true
 local dirty, nearSnapshot = {}, {}
 local alive, enabled, recording = true, true, false
+local clickOwner
 local roots, records, markers, links = {}, {}, {}, {}
 local now, elapsed, cursor, shownCount = 0, 0, 1, 0
 local lines, omitted, errors, expires = {}, 0, 0, 0
@@ -45,7 +46,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local badge = ui("TextLabel",{
-    Name="VersaoV14",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
+    Name="VersaoV15",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
     Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
     BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
     Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
@@ -54,7 +55,7 @@ local badge = ui("TextLabel",{
 },gui)
 task.delay(6,function()if badge.Parent then badge:Destroy()end end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV14_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV15_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -401,11 +402,11 @@ local function inspect(root,force,silent)
 end
 -- Auto Egg navega com Humanoid:Move. O Auto Swing existente faz os golpes.
 local Paths=game:GetService('PathfindingService')
-local eggButton,eggStatus,petRun
+local eggButton,eggStatus,petRun,minePrep
 local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
-local EGG_BIND='PetsAutoEggV14_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV15_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -421,9 +422,16 @@ local function avatarBody()
     if hum and root and hum.Health>0 then return hum,root end
 end
 local function eggFolder()return workspace:FindFirstChild('Realegg')end
+local function galaxyEgg(root)
+    local zone=tonumber(root:GetAttribute('ZoneIndex'))
+    if zone then return zone==9 end
+    local source=root:GetAttribute('ContentSource')
+    return type(source)=='string'and source:lower():find('.galaxy eggs.',1,true)~=nil
+end
 local function eggInfo(root)
     local folder=eggFolder()
     if not folder or not root.Parent or not root:IsDescendantOf(folder)then return {done=true,reason='removido_local'}end
+    if not galaxyEgg(root)then return {done=true,reason='fora_Galaxy'}end
     local cf,size=compact(root)
     if not cf then return {done=true,reason='sem_corpo_local'}end
     if not isEgg(root) and root:GetAttribute('IsEgg')~=true then return {done=true,reason='transformado_local'}end
@@ -604,6 +612,7 @@ end
 
 local function setEggActive(value)
     eggRun.active=value
+    if minePrep then minePrep.reset(value)end
     local hum,root=avatarBody()
     if hum and root then brakeEgg(hum,root)end
     releaseEggPark()
@@ -633,7 +642,7 @@ local function selectEgg(root)
     if not folder then eggRun.state='Aguardando Realegg' return end
     local candidates={}
     for _,obj in ipairs(folder:GetChildren())do
-        if (obj:IsA('Model')or obj:IsA('BasePart'))and isEgg(obj)
+        if (obj:IsA('Model')or obj:IsA('BasePart'))and isEgg(obj)and galaxyEgg(obj)
             and (not eggRun.skips[obj]or eggRun.skips[obj]<=now)then
             local cf=compact(obj)
             if cf then candidates[#candidates+1]={root=obj,d=(cf.Position-root.Position).Magnitude}end
@@ -652,7 +661,7 @@ local function selectEgg(root)
             return
         end
     end
-    eggRun.state='Sem ovo disponivel'
+    eggRun.state='Sem ovo da Galaxy disponível'
 end
 local function planEggPath(hum,root,info)
     releaseEggRoute()
@@ -707,6 +716,7 @@ local function tickEgg()
     if eggRun.route and eggRun.route.hum~=hum then
         releaseEggPark()restoreEggFacing()disconnectEggWatch()releaseEggRoute()eggRun.target=nil
     end
+    if minePrep and not minePrep.ready then eggRun.state=minePrep.state return end
     if not eggRun.target and now>=eggRun.nextSearch then
         eggRun.nextSearch=now+.6
         selectEgg(root)
@@ -748,6 +758,7 @@ local function moveEgg(dt)
     if not alive or not eggRun.active then return end
     local hum,root=avatarBody()
     if not hum then return end
+    if minePrep and not minePrep.ready then brakeEgg(hum,root)return end
     if not eggRun.target or not eggRun.target:IsDescendantOf(workspace)then
         brakeEgg(hum,root)restoreEggFacing()return
     end
@@ -1112,6 +1123,7 @@ local function speedHits(position)
 end
 local function armSpeed()
     if auto2x then auto2x.pause()end
+    if minePrep then minePrep.pause()end
     if speed.armed then
         speed.armed=false speed.pending=nil speed.serial=speed.serial+1 speedDetach()
         speedButton.Text='Gravar 2x'speedStatus.Text='Cancelado'
@@ -1243,13 +1255,16 @@ do
                             end
                             return adjusted
                         end
-                        if visible(hit)and(hit:IsA('GuiButton')or hit.Active or speedOwn(hit))then break end
+                        if visible(hit)and speedOwn(hit)then return nil,'GUI do script cobre o botão'end
+                        if visible(hit)and(hit:IsA('GuiButton')or hit.Active)then break end
                     end
                 end
             end
         end
         return nil,'Botão coberto ou fora da tela'
     end
+    auto2x.clickPoint=point
+    auto2x.visible=visible
     local function releaseHeld()
         if not heldPoint then return true end
         local ok,err=pcall(function()virtual:SendMouseButton(heldPoint,Enum.UserInputType.MouseButton1,false)end)
@@ -1260,6 +1275,7 @@ do
             return false
         end
         heldPoint=nil releaseAt=nil
+        if clickOwner=='2x'then clickOwner=nil end
         nextAttemptAt=now+RETRY_GAP
         return true
     end
@@ -1298,6 +1314,7 @@ do
             return
         end
         if not auto2x.enabled then return end
+        if clickOwner and clickOwner~='2x'then say('Aguardando outro toque')return end
         if button~=target then
             detach()target=button
             if target then
@@ -1329,8 +1346,10 @@ do
         if not p then say(reason)return end
         -- Pressiona por 80 ms. Repete após a pausa enquanto o mesmo botão permanecer visível.
         auto2x.attempts=auto2x.attempts+1 auto2x.lastPoint=p
+        clickOwner='2x'
         local ok,err=pcall(function()virtual:SendMouseButton(p,Enum.UserInputType.MouseButton1,true)end)
         if not ok then
+            if clickOwner=='2x'then clickOwner=nil end
             nextAttemptAt=now+RETRY_GAP
             say('Clique recusado pela API')log('2X_ENTRADA_RECUSADA '..clean(err))return
         end
@@ -1357,6 +1376,147 @@ do
     end
 end
 
+-- Preparação da mineração: Tool real na mão e estado observado do botão nativo.
+minePrep={ready=false,state='Desligado',equips=0,clicks=0,trace={}}
+do
+    local virtual,heldPoint,releaseAt,heldButton
+    local nextEquip,nextClick,roundClicks=0,0,0
+    local function state(text)
+        if minePrep.state==text then return end
+        minePrep.state=text
+        if #minePrep.trace>=30 then table.remove(minePrep.trace,1)end
+        minePrep.trace[#minePrep.trace+1]=string.format('+%.2f %s',now,clean(text))
+    end
+    local function release()
+        if not heldPoint then return true end
+        local ok,err=pcall(function()virtual:SendMouseButton(heldPoint,Enum.UserInputType.MouseButton1,false)end)
+        if not ok then releaseAt=now+.2 state('Falha ao soltar Auto Swing')log('MINERAR_LIBERACAO '..clean(err))return false end
+        heldPoint=nil heldButton=nil releaseAt=nil
+        if clickOwner=='mining'then clickOwner=nil end
+        nextClick=now+.65
+        return true
+    end
+    function minePrep.pause()
+        release()
+        nextClick=math.max(nextClick,now+.25)
+    end
+    function minePrep.reset(active)
+        minePrep.ready=false
+        release()
+        if minePrep.restorePanel then minePrep.restorePanel()end
+        nextEquip=now nextClick=now+.25 roundClicks=0
+        minePrep.toolName=nil minePrep.swingState=nil
+        state(active and 'Preparando mineração' or 'Desligado')
+    end
+    local function nativeButton()
+        local main=playerGui:FindFirstChild('MainUI')
+        local button=main and main:FindFirstChild('AutoSwing')
+        return button and(button:IsA('TextButton')or button:IsA('ImageButton'))and button or nil
+    end
+    local function pickaxe(character)
+        local node=playerGui
+        for _,name in ipairs({'MobileScatchel','HotBarUi','BottomHUD','WoodenPickaxe'})do node=node and node:FindFirstChild(name)end
+        local named=node and node:GetAttribute('ToolName')
+        local bag=me:FindFirstChildOfClass('Backpack')
+        local choices={}
+        for _,parent in pairs({character,bag})do
+            for _,tool in ipairs(parent:GetChildren())do
+                if tool:IsA('Tool')then
+                    if type(named)=='string'and named~=''then
+                        if tool.Name==named then return tool end
+                    else
+                        local name=normalize(tool.Name)
+                        if name:find('pickaxe',1,true)or name:find('picareta',1,true)then
+                            choices[#choices+1]={tool=tool,rank=tonumber(tool.Name:match('^(%d+)'))or 0}
+                        end
+                    end
+                end
+            end
+        end
+        table.sort(choices,function(a,b)
+            if a.rank==b.rank then return a.tool.Name<b.tool.Name end
+            return a.rank>b.rank
+        end)
+        return choices[1]and choices[1].tool
+    end
+    function minePrep.tick()
+        if heldPoint then
+            local button=nativeButton()
+            if not eggRun.active or petRun.active or speed.armed or(popup and popup.Parent)
+                or button~=heldButton or not auto2x.visible(button)or now+1e-6>=releaseAt then release()end
+            return
+        end
+        if not eggRun.active then minePrep.ready=false return end
+        minePrep.ready=false
+        local hum,root=avatarBody()
+        if not hum then state('Aguardando personagem')return end
+        local tool=pickaxe(me.Character)
+        if not tool then state('Aguardando picareta no inventário')return end
+        minePrep.toolName=tool.Name
+        if tool.Parent~=me.Character then
+            state('Equipando '..tool.Name)
+            if now>=nextEquip then
+                nextEquip=now+.8 minePrep.equips=minePrep.equips+1
+                local ok,err=pcall(function()hum:EquipTool(tool)end)
+                if not ok then state('Equipar recusado pelo cliente')log('MINERAR_EQUIP '..clean(err))end
+            end
+            return
+        end
+        local button=nativeButton()
+        if not button then state('Aguardando botão Auto Swing')return end
+        local value=button:GetAttribute('AutoSwingEnabled')
+        minePrep.swingState=value
+        if value==true then
+            minePrep.ready=true roundClicks=0
+            if minePrep.restorePanel then minePrep.restorePanel()end
+            state('Picareta e Auto Swing prontos')return
+        end
+        if value~=false then state('Aguardando estado AutoSwingEnabled')return end
+        if speed.armed or(popup and popup.Parent)then state('Auto Swing · diagnóstico aberto')return end
+        if clickOwner then state('Auto Swing · aguardando toque anterior')return end
+        if not auto2x.visible(button)then state('Auto Swing fora da tela')return end
+        if now<nextClick then state('Aguardando confirmação do Auto Swing')return end
+        if roundClicks>=6 then
+            setEggActive(false)
+            state('Auto Swing não confirmou · reative Auto Egg')return
+        end
+        if not virtual then
+            local ok,result=pcall(function()return UIS:CreateVirtualInput()end)
+            if ok then virtual=result end
+            if not virtual then nextClick=now+1 state('Ative Auto Swing no jogo')return end
+        end
+        local point,reason=auto2x.clickPoint(button)
+        if not point then
+            if reason=='GUI do script cobre o botão'and minePrep.uncover then minePrep.uncover()nextClick=now+.15 end
+            state(reason)return
+        end
+        clickOwner='mining'
+        local ok,err=pcall(function()virtual:SendMouseButton(point,Enum.UserInputType.MouseButton1,true)end)
+        if not ok then clickOwner=nil nextClick=now+.8 state('Clique Auto Swing recusado')log('MINERAR_TOQUE '..clean(err))return end
+        heldPoint=point heldButton=button releaseAt=now+.08
+        minePrep.clicks=minePrep.clicks+1 roundClicks=roundClicks+1 minePrep.lastPoint=point
+        state('Ativando Auto Swing')
+    end
+    function minePrep.report()
+        local button=nativeButton()
+        local actual=button and button:GetAttribute('AutoSwingEnabled')
+        local tool=me.Character and pickaxe(me.Character)
+        local out={'-- PREPARACAO DA MINERACAO --',
+            'Pronto='..tostring(minePrep.ready)..' estado='..minePrep.state,
+            'Picareta='..tostring(minePrep.toolName)..' equipada='..tostring(tool~=nil and tool.Parent==me.Character)..' AutoSwingEnabled='..tostring(actual),
+            'Equipar_pedidos='..minePrep.equips..' cliques_AutoSwing='..minePrep.clicks,
+            'Ultimo_clique='..(minePrep.lastPoint and string.format('(%.1f,%.1f)',minePrep.lastPoint.X,minePrep.lastPoint.Y)or 'nenhum'),
+            'Tool deve estar no personagem. Clica no botao somente com AutoSwingEnabled=false.',
+            'Usa o mesmo ajuste de coordenadas do 2x. Atributo local nao comprova golpes no servidor.'}
+        for _,line in ipairs(minePrep.trace)do out[#out+1]=line end
+        return out
+    end
+    function minePrep.close()
+        minePrep.ready=false release()
+        if not heldPoint then virtual=nil end
+    end
+end
+
 local function report()
     recording=false
     local result={'PETS POR VALOR '..VERSION..' | BUILD='..BUILD..' | PlaceId='..game.PlaceId,
@@ -1366,12 +1526,13 @@ local function report()
         'Valor lido do CashPerSecond dentro do AnimalOverhead. SelfDestructTimer nao e dinheiro.',
         '-- ULTIMA LEITURA PERTO / INTERACAO --'}
     for _,line in ipairs(nearSnapshot)do result[#result+1]=line end
-    result[#result+1]='-- AUTO EGG --'
+    result[#result+1]='-- AUTO EGG | GALAXY ZoneIndex=9 --'
     result[#result+1]='Ativo='..tostring(eggRun.active)..' freando='..tostring(eggRun.parked~=nil)..' estado='..eggRun.state
     for _,line in ipairs(eggRun.trace)do result[#result+1]=line end
     for _,row in ipairs(speedReport())do result[#result+1]=row end
     for _,row in ipairs(auto2x.report())do result[#result+1]=row end
     for _,row in ipairs(petRun.report())do result[#result+1]=row end
+    for _,row in ipairs(minePrep.report())do result[#result+1]=row end
     result[#result+1]='-- EVENTOS RECENTES --'
     for _,line in ipairs(lines)do result[#result+1]=line end
     return table.concat(result,"\n")
@@ -1411,6 +1572,14 @@ status=ui('TextLabel',{Text='Mínimo 10T/s · Todos',Position=UDim2.fromOffset(6
     BackgroundTransparency=1,TextColor3=Color3.fromRGB(174,190,218),Font=Enum.Font.Gotham,TextSize=11,Active=true},footer)
 local mini=button('Pets',12,130,60,gui)
 mini.Visible=false
+local hiddenForPrep=false
+function minePrep.uncover()
+    if panel.Visible then hiddenForPrep=true panel.Visible=false mini.Visible=true end
+end
+function minePrep.restorePanel()
+    if hiddenForPrep then hiddenForPrep=false panel.Visible=true mini.Visible=false end
+end
+
 eggButton=button('Auto Egg OFF',12,205,128)
 eggStatus=ui('TextLabel',{Text='Desligado',Position=UDim2.fromOffset(148,205),Size=UDim2.fromOffset(152,32),
     BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
@@ -1457,6 +1626,7 @@ end)
 
 local function showReport()
     auto2x.pause()
+    minePrep.pause()
     local text=report()
     if popup then popup:Destroy()end
     popup=ui("Frame",{AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.fromScale(0.5,0.5),Size=UDim2.new(0.92,0,0.78,0),
@@ -1549,8 +1719,8 @@ end)
 connect(capture.Activated,startRecord)
 connect(reportButton.Activated,showReport)
 connect(nearButton.Activated,readNear)
-connect(miniButton.Activated,function()panel.Visible=false mini.Visible=true end)
-connect(mini.Activated,function()panel.Visible=true mini.Visible=false end)
+connect(miniButton.Activated,function()hiddenForPrep=false panel.Visible=false mini.Visible=true end)
+connect(mini.Activated,function()hiddenForPrep=false panel.Visible=true mini.Visible=false end)
 local drag
 local panelScale=ui('UIScale',{Scale=1},panel)
 local lastViewX,lastViewY
@@ -1602,6 +1772,7 @@ local function close()
     Run:UnbindFromRenderStep(EGG_BIND)
     speed.armed=false speed.pending=nil speed.serial=speed.serial+1 speedDetach()
     auto2x.close()
+    minePrep.close()
     alive=false
     for _,c in ipairs(links)do c:Disconnect()end
     for root in pairs(markers)do clear(root)end
@@ -1620,6 +1791,8 @@ connect(Run.Heartbeat,function(dt)
     if not okPet then petRun.setEnabled(false)petRun.state='Erro · veja relatório'end
     petRun.status.Text=petRun.state
     tickSpeed()
+    local okPrep=safe(minePrep.tick)
+    if not okPrep then setEggActive(false)minePrep.state='Erro na preparação · veja relatório'end
     local ok2x=safe(auto2x.tick)
     if not ok2x then auto2x.setEnabled(false)auto2x.status.Text="Erro no detector · veja relatório"end
     eggRun.controlElapsed=(eggRun.controlElapsed or 0)+dt
