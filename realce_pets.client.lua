@@ -1,9 +1,9 @@
--- V19 | PETS POR VALOR | BUILD V19-20261216-A
--- Pets por Valor v19 | Botão Auto Egg flutuante com arrastar e duplo toque para ocultar.
+-- V20 | PETS POR VALOR | BUILD V20-20261216-A
+-- Pets por Valor v20 | Pontos Saída/Safe e diagnóstico passivo do AKZ e da entrega.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V19"
-local BUILD = "V19-20261216-A"
+local VERSION = "V20"
+local BUILD = "V20-20261216-A"
 print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
 local request = ...
 local Players = game:GetService("Players")
@@ -12,8 +12,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV19"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18',ID})do
+local ID = "PetsPorValorV20"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18','PetsPorValorV19',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -46,7 +46,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local badge = ui("TextLabel",{
-    Name="VersaoV19",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
+    Name="VersaoV20",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
     Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
     BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
     Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
@@ -55,7 +55,7 @@ local badge = ui("TextLabel",{
 },gui)
 task.delay(6,function()if badge.Parent then badge:Destroy()end end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV19_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV20_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -402,11 +402,11 @@ local function inspect(root,force,silent)
 end
 -- Auto Egg navega com Humanoid:Move; a picareta usa a ativação normal da Tool.
 local Paths=game:GetService('PathfindingService')
-local eggButton,eggStatus,petRun,minePrep,galaxyFence,petPickup,eggFloat
+local eggButton,eggStatus,petRun,minePrep,galaxyFence,petPickup,eggFloat,routeDiag
 local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
-local EGG_BIND='PetsAutoEggV19_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV20_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -1343,6 +1343,201 @@ end
     end
 end
 
+-- Pontos da rota e leitura passiva de AKZ/coleta/entrega antes de automatizar o transporte.
+routeDiag={enabled=false,recording=false,trace={},candidates={},state='Desligado',straight=true}
+do
+    local exitKey,safeKey,straightKey='CMGalaxyRouteExit','CMGalaxyRouteSafe','CMGalaxyRouteStraight'
+    local nextScan,nextRead,nextNpc=0,0,0
+    local target,tool,toolBaseline,signature,lastHP,lastPosition,lastNpcPosition,lastNpcAt,nearSafe
+    local ids,nextId=setmetatable({},{__mode='k'}),0
+    local function identity(obj)
+        if not ids[obj]then nextId=nextId+1 ids[obj]=nextId end
+        return '#'..ids[obj]..' '..path(obj)
+    end
+    local function vector(v)
+        return type(typeof)=='function'and typeof(v)=='Vector3'and v.X==v.X and v.Y==v.Y and v.Z==v.Z
+            and math.abs(v.X)<1e7 and math.abs(v.Y)<1e7 and math.abs(v.Z)<1e7
+    end
+    local function fmt(v)return v and string.format('Vector3.new(%.3f, %.3f, %.3f)',v.X,v.Y,v.Z)or 'nao marcado'end
+    local function add(text)
+        if not routeDiag.recording then return end
+        if #routeDiag.trace>=340 then table.remove(routeDiag.trace,1)end
+        routeDiag.trace[#routeDiag.trace+1]=string.format('+%.2f %s',now-(routeDiag.started or now),tostring(text):sub(1,800))
+    end
+    local function inventory()
+        local set={}
+        for _,parent in pairs({me.Character,me:FindFirstChildOfClass('Backpack')})do
+            for _,item in ipairs(parent:GetChildren())do if item:IsA('Tool')then set[item]=true end end
+        end
+        return set
+    end
+    function routeDiag.apply(a,b,straight,save)
+        if not vector(a)or not vector(b)then return false,'Marque Saída e Safe'end
+        local delta=planar(b-a)
+        if delta.Magnitude<10 then return false,'Separe os pontos por pelo menos 10 studs'end
+        if not galaxyFence.allowed(a)then return false,'Saída deve ficar dentro da Galaxy'end
+        if galaxyFence.allowed(b)then return false,'Safe deve ficar fora da Galaxy'end
+        routeDiag.exit,routeDiag.safe,routeDiag.straight=a,b,straight~=false
+        routeDiag.axis=math.abs(delta.X)>=math.abs(delta.Z)and 'X'or 'Z'
+        routeDiag.aligned=not routeDiag.straight and b or(routeDiag.axis=='X'and Vector3.new(b.X,b.Y,a.Z)or Vector3.new(a.X,b.Y,b.Z))
+        routeDiag.ready=true
+        if save then playerGui:SetAttribute(exitKey,a)playerGui:SetAttribute(safeKey,b)playerGui:SetAttribute(straightKey,routeDiag.straight)end
+        return true,'Pontos guardados'
+    end
+    function routeDiag.clear()
+        routeDiag.ready=false routeDiag.exit=nil routeDiag.safe=nil routeDiag.aligned=nil
+        playerGui:SetAttribute(exitKey,nil)playerGui:SetAttribute(safeKey,nil)playerGui:SetAttribute(straightKey,nil)
+    end
+    function routeDiag.setEnabled(value)
+        routeDiag.enabled=value nextScan=0
+        if not value and routeDiag.markers then routeDiag.markers:Destroy()routeDiag.markers=nil end
+        if routeDiag.refresh then routeDiag.refresh()end
+    end
+    local function findNpc()
+        local world=workspace:FindFirstChild('WorldAnimals')
+        local best,score=nil,-math.huge routeDiag.candidates={}
+        for _,obj in ipairs(workspace:GetDescendants())do
+            if(obj:IsA('Model')or obj:IsA('BasePart'))and normalize(obj.Name)=='akz'
+                and not(world and obj:IsDescendantOf(world))and not inBase(obj)
+                and(not obj:IsA('Model')or not Players:GetPlayerFromCharacter(obj))
+                and not(me.Character and obj:IsDescendantOf(me.Character))then
+                local cf=compact(obj)
+                if cf then
+                    local hum=obj:FindFirstChildOfClass('Humanoid')
+                    local points=(hum and 100 or 0)+(obj:IsA('Model')and 20 or 0)
+                    local full=path(obj)
+                    if full:lower():find('galaxy',1,true)then points=points+30 end
+                    if #routeDiag.candidates<12 then routeDiag.candidates[#routeDiag.candidates+1]=full..' Humanoid='..tostring(hum~=nil)..' pos='..fmt(cf.Position)end
+                    if points>score then best,score=obj,points end
+                end
+            end
+        end
+        if best~=routeDiag.npc then add('AKZ_SELECIONADO '..(best and path(best)or 'nenhum'))end
+        routeDiag.npc=best
+        if not routeDiag.recording then routeDiag.state=best and 'AKZ encontrado'or 'AKZ não encontrado'end
+        if routeDiag.refresh then routeDiag.refresh()end
+    end
+    local function visual()
+        local npc=routeDiag.npc
+        if not routeDiag.enabled or not npc or not npc:IsDescendantOf(workspace)then
+            if routeDiag.markers then routeDiag.markers:Destroy()routeDiag.markers=nil end
+            return
+        end
+        local cf,size=compact(npc)if not cf then return end
+        if not routeDiag.markers then
+            local folder=ui('Folder',{Name='AKZ_Debug'},effects)routeDiag.markers=folder
+            routeDiag.anchor=ui('Part',{Name='CaixaVisual',Anchored=true,CanCollide=false,CanTouch=false,CanQuery=false,
+                Transparency=1,Size=size,CFrame=cf},folder)
+            ui('SelectionBox',{Adornee=routeDiag.anchor,LineThickness=.06,Color3=Color3.fromRGB(255,45,55),SurfaceTransparency=1},folder)
+            routeDiag.highlight=ui('Highlight',{Adornee=npc,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop,
+                FillColor=Color3.fromRGB(255,30,45),OutlineColor=Color3.fromRGB(255,30,45),FillTransparency=.9,OutlineTransparency=0},folder)
+            local board=ui('BillboardGui',{Adornee=routeDiag.anchor,Size=UDim2.fromOffset(120,24),AlwaysOnTop=true},folder)
+            routeDiag.label=ui('TextLabel',{Text='AKZ',Size=UDim2.fromScale(1,1),BackgroundTransparency=1,
+                Font=Enum.Font.GothamBold,TextSize=14,TextColor3=Color3.fromRGB(255,255,255),TextStrokeTransparency=.2},board)
+            routeDiag.board=board
+        end
+        routeDiag.anchor.CFrame=cf routeDiag.anchor.Size=size routeDiag.highlight.Adornee=npc
+        routeDiag.board.StudsOffsetWorldSpace=Vector3.new(0,size.Y/2+2,0)
+    end
+    local function snapshot(hum,root)
+        local present=inventory()local parts={}
+        if target then
+            local key=normalize(target.Name)
+            for item in pairs(present)do
+                if not toolBaseline[item]and normalize(item.Name)==key then tool=item end
+            end
+            local attached=petPickup.attached(target,hum)
+            parts[#parts+1]='PET='..identity(target)..' ligado='..tostring(attached)
+            if tool then parts[#parts+1]='TOOL_PET='..identity(tool)..' presente='..tostring(present[tool]==true)end
+            local bases,worlds={},{}
+            for _,obj in ipairs(roots)do
+                if obj.Parent and normalize(obj.Name)==key then
+                    if inBase(obj)and #bases<8 then bases[#bases+1]=identity(obj)end
+                    local world=workspace:FindFirstChild('WorldAnimals')
+                    if world and obj:IsDescendantOf(world)and #worlds<8 then
+                        local cf=compact(obj)
+                        worlds[#worlds+1]=identity(obj)..(obj==target and attached and ' carregado'or ' pos='..fmt(cf and cf.Position))
+                    end
+                end
+            end
+            table.sort(bases)table.sort(worlds)
+            parts[#parts+1]='BASES='..table.concat(bases,' | ')
+            parts[#parts+1]='MAPA='..table.concat(worlds,' | ')
+        end
+        local newTools={}
+        for item in pairs(present)do if not toolBaseline[item]and #newTools<24 then newTools[#newTools+1]=identity(item)end end
+        table.sort(newTools)parts[#parts+1]='NOVAS_TOOLS='..table.concat(newTools,' | ')
+        local equipped={}
+        for item in pairs(present)do if item.Parent==me.Character then equipped[#equipped+1]=item.Name end end table.sort(equipped)
+        parts[#parts+1]='EQUIP='..table.concat(equipped,',')
+        parts[#parts+1]='Seat='..(hum.SeatPart and path(hum.SeatPart)or 'nil')..' Sit='..tostring(hum.Sit)
+        local nextSignature=table.concat(parts,'\n')
+        if nextSignature~=signature then signature=nextSignature add('ESTADO '..nextSignature)end
+        if lastHP and hum.Health<lastHP then add(string.format('DANO %.1f->%.1f pos=%s',lastHP,hum.Health,fmt(root.Position)))end
+        if lastPosition and planar(root.Position-lastPosition).Magnitude>20 then add('SALTO_POSICAO '..fmt(lastPosition)..' -> '..fmt(root.Position))end
+        lastHP,lastPosition=hum.Health,root.Position
+        if routeDiag.aligned then
+            local distance=planar(root.Position-routeDiag.aligned).Magnitude
+            local near=distance<=8 and math.abs(root.Position.Y-routeDiag.aligned.Y)<=10
+            if near~=nearSafe then nearSafe=near add((near and 'ENTROU_SAFE_MARCADA 'or 'SAIU_SAFE_MARCADA ')..'d='..string.format('%.2f',distance))end
+        end
+    end
+    function routeDiag.record()
+        if routeDiag.recording then routeDiag.recording=false routeDiag.state='Parado'if routeDiag.refresh then routeDiag.refresh()end return end
+        routeDiag.trace={}routeDiag.started=now routeDiag.expires=now+90 routeDiag.recording=true
+        routeDiag.state='Gravando'routeDiag.setEnabled(true)
+        target=petRun.target tool=nil toolBaseline=inventory()signature=nil lastHP=nil lastPosition=nil nearSafe=nil
+        lastNpcPosition=nil lastNpcAt=nil nextRead=0 nextNpc=0
+        add('INICIO personagem='..(me.Character and path(me.Character)or 'nil'))
+        for item in pairs(toolBaseline)do add('TOOL_INICIAL '..identity(item))end
+        if routeDiag.refresh then routeDiag.refresh()end
+    end
+    function routeDiag.tick()
+        if not routeDiag.enabled and not routeDiag.recording then return end
+        if now>=nextScan then nextScan=now+3 findNpc()end
+        if not routeDiag.recording then return end
+        if now>=routeDiag.expires then routeDiag.recording=false routeDiag.state='Tempo encerrado'if routeDiag.refresh then routeDiag.refresh()end return end
+        local hum,root=avatarBody()
+        if not hum then add('SEM_PERSONAGEM_VIVO')routeDiag.recording=false routeDiag.state='Personagem indisponível'if routeDiag.refresh then routeDiag.refresh()end return end
+        if not target and petRun.target then target=petRun.target signature=nil add('ALVO_AUTO '..identity(target))end
+        if now>=nextRead then nextRead=now+.2 snapshot(hum,root)end
+        if now>=nextNpc then
+            nextNpc=now+.5
+            local cf=routeDiag.npc and compact(routeDiag.npc)
+            if cf then
+                local velocity=lastNpcPosition and lastNpcAt and planar(cf.Position-lastNpcPosition)*(1/math.max(.01,now-lastNpcAt))or Vector3.zero
+                add('AKZ pos='..fmt(cf.Position)..' v_medida='..fmt(velocity)..' eu='..fmt(root.Position)..' distancia='..string.format('%.1f',(cf.Position-root.Position).Magnitude))
+                lastNpcPosition,lastNpcAt=cf.Position,now
+            end
+        end
+    end
+    local function observePrompt(prompt,player,kind)
+        if not routeDiag.recording or(player~=nil and player~=me)or prompt.Name~='AnimalPickup'then return end
+        local obj=rootOf(prompt)
+        if obj and inBase(obj)then return end
+        if obj then target=obj tool=nil signature=nil end
+        add(kind..' '..(obj and identity(obj)or target and identity(target)or 'alvo removido')
+            ..' prompt='..path(prompt)..' nome='..clean(prompt.ObjectText)..' hold='..tostring(prompt.HoldDuration))
+    end
+    connect(Prompts.PromptButtonHoldBegan,function(prompt,player)observePrompt(prompt,player,'RIDE_INICIO')end)
+    connect(Prompts.PromptTriggered,function(prompt,player)observePrompt(prompt,player,'RIDE')end)
+    connect(Run.RenderStepped,function()if routeDiag.enabled then safe(visual)end end)
+    function routeDiag.report()
+        local out={'CM GALAXY ROTA DBG V1 | BUILD='..BUILD..' | PlaceId='..game.PlaceId,
+            'Saida='..fmt(routeDiag.exit),'Safe_marcada='..fmt(routeDiag.safe),'Safe_reta='..fmt(routeDiag.aligned),
+            'Reto='..tostring(routeDiag.straight)..' eixo='..tostring(routeDiag.axis)..' pontos_prontos='..tostring(routeDiag.ready==true),
+            'AKZ='..(routeDiag.npc and path(routeDiag.npc)or 'nao encontrado')..' estado='..routeDiag.state,
+            'Leitura passiva. Impacto, perda e entrega precisam de validacao; nao controla rotas ou esquiva nesta etapa.',
+            '-- CANDIDATOS AKZ --'}
+        for _,line in ipairs(routeDiag.candidates)do out[#out+1]=line end
+        out[#out+1]='-- GRAVACAO --'
+        for _,line in ipairs(routeDiag.trace)do out[#out+1]=line end
+        return table.concat(out,'\n')
+    end
+    function routeDiag.close()routeDiag.recording=false routeDiag.setEnabled(false)end
+    routeDiag.apply(playerGui:GetAttribute(exitKey),playerGui:GetAttribute(safeKey),playerGui:GetAttribute(straightKey),false)
+end
+
 -- Diagnóstico do primeiro botão de interface ativado após armar.
 -- Eventos comuns de GUI e de toque. Não executa callbacks, remotes ou cliques artificiais.
 local speedButton,speedStatus,auto2x
@@ -1804,6 +1999,7 @@ local function report()
     for _,row in ipairs(minePrep.report())do result[#result+1]=row end
     for _,row in ipairs(galaxyFence.report())do result[#result+1]=row end
     for _,row in ipairs(petPickup.report())do result[#result+1]=row end
+    result[#result+1]=routeDiag.report()
     result[#result+1]='-- EVENTOS RECENTES --'
     for _,line in ipairs(lines)do result[#result+1]=line end
     return table.concat(result,"\n")
@@ -1944,8 +2140,10 @@ auto2x.status=ui('TextLabel',{Text='Detector + cliques repetidos',Position=UDim2
     BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
 connect(auto2x.button.Activated,function()auto2x.setEnabled(not auto2x.enabled)end)
 petRun.button=button('Ir ao Pet OFF',12,325,128)
-petRun.status=ui('TextLabel',{Text='Aguardando ativação',Position=UDim2.fromOffset(148,325),Size=UDim2.fromOffset(152,32),
-    BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
+local routeButton=button('Rota / AKZ',148,325,152)
+routeButton.Size=UDim2.fromOffset(152,20)routeButton.TextSize=11
+petRun.status=ui('TextLabel',{Text='Aguardando ativação',Position=UDim2.fromOffset(148,347),Size=UDim2.fromOffset(152,10),
+    BackgroundTransparency=1,TextWrapped=false,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=9},panel)
 connect(petRun.button.Activated,function()petRun.setEnabled(not petRun.enabled)end)
 
 local function refreshFilters()
@@ -2012,6 +2210,68 @@ local function showFence()
     end)
     wire(done.Activated,function()modal:Destroy()if popup==modal then popup=nil end end)
     wire(modal.Destroying,function()for _,c in ipairs(ownLinks)do c:Disconnect()end ownLinks={}if popup==modal then popup=nil end end)
+    refresh()
+end
+
+local function showRoute()
+    if eggRun.active then setEggActive(false)end
+    if petRun.enabled then petRun.setEnabled(false)end
+    auto2x.pause()minePrep.pause()
+    if popup then popup:Destroy()popup=nil end
+    local modal=ui('Frame',{Name='RotaGalaxy',AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
+        Size=UDim2.fromOffset(296,306),BackgroundColor3=Color3.fromRGB(18,21,30),BorderSizePixel=0},gui)
+    popup=modal
+    local camera=workspace.CurrentCamera local viewport=camera and camera.ViewportSize
+    if viewport then ui('UIScale',{Scale=math.min(1,math.max(.1,(viewport.X-16)/296),math.max(.1,(viewport.Y-32)/306))},modal)end
+    ui('UICorner',{CornerRadius=UDim.new(0,10)},modal)
+    local title=ui('TextLabel',{Text='Rota e AKZ · debug',Position=UDim2.fromOffset(8,7),Size=UDim2.fromOffset(280,24),
+        BackgroundTransparency=1,TextColor3=Color3.fromRGB(240,244,255),Font=Enum.Font.GothamBold,TextSize=12},modal)
+    local a,b,straight=routeDiag.exit,routeDiag.safe,routeDiag.straight
+    local copying=false
+    local markExit=button('Saída',8,38,88,modal)local markSafe=button('Safe',104,38,88,modal)
+    local align=button('Reto ON',200,38,88,modal)
+    local apply=button('Aplicar',8,78,136,modal)local clear=button('Limpar',152,78,136,modal)
+    local record=button('Gravar 90 s',8,118,136,modal)local npc=button('AKZ OFF',152,118,136,modal)
+    local text=ui('TextBox',{Text='',TextWrapped=true,MultiLine=true,ClearTextOnFocus=false,TextEditable=false,
+        Position=UDim2.fromOffset(8,158),Size=UDim2.fromOffset(280,90),BackgroundColor3=Color3.fromRGB(25,29,40),
+        Font=Enum.Font.Code,TextSize=9,TextColor3=Color3.fromRGB(235,241,255),TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top},modal)
+    local copy=button('Copiar',8,258,136,modal)local done=button('Fechar',152,258,136,modal)
+    local ownLinks={}
+    local function wire(signal,fn)ownLinks[#ownLinks+1]=signal:Connect(fn)end
+    local function fmt(v)return v and string.format('(%.3f, %.3f, %.3f)',v.X,v.Y,v.Z)or 'não marcado'end
+    local function refresh()
+        if not modal.Parent then return end
+        align.Text=straight and 'Reto ON'or 'Reto OFF'
+        record.Text=routeDiag.recording and 'Parar gravação'or 'Gravar 90 s'
+        npc.Text=routeDiag.enabled and 'AKZ ON'or 'AKZ OFF'
+        if not copying then
+            text.Text='Saída: '..fmt(a)..'\nSafe: '..fmt(b)..'\nSafe reta: '..fmt(routeDiag.aligned)
+                ..'\nAKZ: '..(routeDiag.npc and path(routeDiag.npc)or 'não encontrado')..'\n'..routeDiag.state
+        end
+    end
+    routeDiag.refresh=refresh
+    local function mark(which)
+        local _,root=avatarBody()if not root then title.Text='Aguardando personagem'return end
+        copying=false text.TextEditable=false
+        if which=='Saída'then a=root.Position else b=root.Position end title.Text=which..' marcado'refresh()
+    end
+    wire(markExit.Activated,function()mark('Saída')end)wire(markSafe.Activated,function()mark('Safe')end)
+    wire(align.Activated,function()straight=not straight refresh()end)
+    wire(apply.Activated,function()local _,message=routeDiag.apply(a,b,straight,true)title.Text=message refresh()end)
+    wire(clear.Activated,function()routeDiag.clear()a=nil b=nil title.Text='Pontos limpos'refresh()end)
+    wire(record.Activated,function()routeDiag.record()refresh()end)
+    wire(npc.Activated,function()routeDiag.setEnabled(not routeDiag.enabled)refresh()end)
+    wire(copy.Activated,function()
+        local content=routeDiag.report()
+        local ok=false if type(setclipboard)=='function'then ok=pcall(setclipboard,content)end
+        if ok then title.Text='Copiado'else copying=true text.Text=content text.TextEditable=true text:CaptureFocus()text.SelectionStart=1 text.CursorPosition=#content+1 title.Text='Selecionado · copie pelo celular'end
+    end)
+    wire(done.Activated,function()modal:Destroy()end)
+    wire(modal.Destroying,function()
+        for _,c in ipairs(ownLinks)do c:Disconnect()end ownLinks={}
+        if routeDiag.refresh==refresh then routeDiag.refresh=nil end
+        if popup==modal then popup=nil end
+    end)
     refresh()
 end
 
@@ -2110,6 +2370,7 @@ end)
 connect(capture.Activated,startRecord)
 connect(reportButton.Activated,showReport)
 connect(limitButton.Activated,showFence)
+connect(routeButton.Activated,showRoute)
 connect(nearButton.Activated,readNear)
 connect(miniButton.Activated,function()panel.Visible=false mini.Visible=true end)
 connect(mini.Activated,function()panel.Visible=true mini.Visible=false end)
@@ -2166,6 +2427,7 @@ local function close()
     auto2x.close()
     minePrep.close()
     eggFloat.close()
+    routeDiag.close()
     alive=false
     for _,c in ipairs(links)do c:Disconnect()end
     for root in pairs(markers)do clear(root)end
@@ -2180,6 +2442,8 @@ connect(gui.Destroying,close)
 connect(Run.Heartbeat,function(dt)
     now=now+dt elapsed=elapsed+dt
     eggFloat.tick()
+    local okRoute,errRoute=safe(routeDiag.tick)
+    if not okRoute then routeDiag.recording=false routeDiag.state='Erro: '..clean(errRoute)end
     tickNotices()
     local okPet=safe(petRun.tick)
     if not okPet then petRun.setEnabled(false)petRun.state='Erro · veja relatório'end
