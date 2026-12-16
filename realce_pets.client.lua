@@ -1,9 +1,9 @@
--- V16 | PETS POR VALOR | BUILD V16-20261216-A
--- Pets por Valor v16 | Auto Swing Tool, limite Galaxy A/B e coleta Ride com confirmação local.
+-- V17 | PETS POR VALOR | BUILD V17-20261216-A
+-- Pets por Valor v17 | Galaxy A/B pré-configurada, Auto Swing Tool e coleta Ride.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V16"
-local BUILD = "V16-20261216-A"
+local VERSION = "V17"
+local BUILD = "V17-20261216-A"
 print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
 local request = ...
 local Players = game:GetService("Players")
@@ -12,8 +12,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV16"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15',ID})do
+local ID = "PetsPorValorV17"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -46,7 +46,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local badge = ui("TextLabel",{
-    Name="VersaoV16",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
+    Name="VersaoV17",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
     Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
     BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
     Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
@@ -55,7 +55,7 @@ local badge = ui("TextLabel",{
 },gui)
 task.delay(6,function()if badge.Parent then badge:Destroy()end end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV16_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV17_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -406,7 +406,7 @@ local eggButton,eggStatus,petRun,minePrep,galaxyFence,petPickup
 local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
-local EGG_BIND='PetsAutoEggV16_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV17_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -844,6 +844,7 @@ end)
 galaxyFence={ready=false,margin=4}
 do
     local keys={'CMGalaxyLimitA','CMGalaxyLimitB','CMGalaxyLimitInside'}
+    local presetKey,presetId='CMGalaxyLimitPreset','GalaxyAB-2830-v1'
     local function vector(v)
         return v~=nil and type(typeof)=='function'and typeof(v)=='Vector3'
             and v.X==v.X and v.Y==v.Y and v.Z==v.Z
@@ -924,7 +925,14 @@ do
             'O lado de Dentro e Galaxy. Auto Egg aguarda este limite antes de andar.',
             'A linha e infinita em X/Z; o trecho vermelho representa A/B. Guardado neste cliente.'}
     end
-    galaxyFence.configure(playerGui:GetAttribute(keys[1]),playerGui:GetAttribute(keys[2]),playerGui:GetAttribute(keys[3]),false)
+    if playerGui:GetAttribute(presetKey)~=presetId then
+        -- Os dois pontos Dentro enviados ficam neste lado. A referência distante é (-3556.009, 0.424, 73.899).
+        local ok=galaxyFence.configure(Vector3.new(-2830.277,3.150,79.582),
+            Vector3.new(-2829.811,3.150,-40.648),Vector3.new(-2839.052,3.150,-47.196),true)
+        if ok then playerGui:SetAttribute(presetKey,presetId)end
+    else
+        galaxyFence.configure(playerGui:GetAttribute(keys[1]),playerGui:GetAttribute(keys[2]),playerGui:GetAttribute(keys[3]),false)
+    end
 end
 
 -- Interação normal: alcance/visada, HoldDuration original e confirmação local de posse.
