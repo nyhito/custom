@@ -1,9 +1,9 @@
--- V10 | PETS POR VALOR | BUILD V10-20261216-A
--- Pets por Valor v10 | Detector do ×2 e teste de clique pela API pública, se disponível.
+-- V11 | PETS POR VALOR | BUILD V11-20261216-A
+-- Pets por Valor v11 | Detector do ×2 e teste de clique pela API pública, se disponível.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V10"
-local BUILD = "V10-20261216-A"
+local VERSION = "V11"
+local BUILD = "V11-20261216-A"
 print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
 local request = ...
 local Players = game:GetService("Players")
@@ -12,8 +12,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV10"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9',ID})do
+local ID = "PetsPorValorV11"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -45,7 +45,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local badge = ui("TextLabel",{
-    Name="VersaoV10",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
+    Name="VersaoV11",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
     Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
     BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
     Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
@@ -54,7 +54,7 @@ local badge = ui("TextLabel",{
 },gui)
 task.delay(6,function()if badge.Parent then badge:Destroy()end end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV10_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV11_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -405,7 +405,7 @@ local eggButton,eggStatus
 local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
-local EGG_BIND='PetsAutoEggV10_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV11_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -969,6 +969,8 @@ local auto2x={enabled=false,appearances=0,attempts=0,activations=0}
 do
     -- 0.50 = centro; 0.72 = mais à direita e para baixo, dentro do botão.
     local CLICK_X,CLICK_Y=.72,.72
+    -- Ajuste adicional solicitado: +20 px em cada eixo sobre o ponto da V10.
+    local CLICK_EXTRA_X,CLICK_EXTRA_Y=20,20
     local target,listener,virtual,lastVisible,handled,hiddenAt
     local availability='Não testada'
     local mode='Desligado'
@@ -1019,7 +1021,14 @@ do
                 local got,hits=pcall(function()return playerGui:GetGuiObjectsAtPosition(p.X,p.Y)end)
                 if got then
                     for _,hit in ipairs(hits)do
-                        if hit==button or hit:IsDescendantOf(button)then return p end
+                        if hit==button or hit:IsDescendantOf(button)then
+                            -- A leitura da GUI mantém a referência original. Calibra somente a entrada.
+                            local adjusted=Vector2.new(p.X+CLICK_EXTRA_X,p.Y+CLICK_EXTRA_Y)
+                            if adjusted.X<0 or adjusted.Y<0 or adjusted.X>=viewport.X or adjusted.Y>=viewport.Y then
+                                return nil,'Clique ajustado fora da tela'
+                            end
+                            return adjusted
+                        end
                         if visible(hit)and(hit:IsA('GuiButton')or hit.Active or speedOwn(hit))then break end
                     end
                 end
@@ -1087,7 +1096,7 @@ do
             'Ativo='..tostring(auto2x.enabled)..' estado='..mode,
             'API='..availability..' aparicoes='..auto2x.appearances..' tentativas='..auto2x.attempts..' ativacoes_locais='..auto2x.activations,
             'Um clique por aparicao, na posicao atual. Confere pais, CanvasGroup e sobreposicoes.',
-            string.format('Ponto_relativo=%.0f%%,%.0f%% ultimo_clique=%s',CLICK_X*100,CLICK_Y*100,
+            string.format('Ponto_relativo=%.0f%%,%.0f%% extra_pixels=(%d,%d) ultimo_clique=%s',CLICK_X*100,CLICK_Y*100,CLICK_EXTRA_X,CLICK_EXTRA_Y,
                 auto2x.lastPoint and string.format('(%.1f,%.1f)',auto2x.lastPoint.X,auto2x.lastPoint.Y)or 'nenhum'),
             'Usa somente CreateVirtualInput/SendMouseButton quando disponivel; nenhum bypass.',
             'Aparicao nao confirma esteira ativa. Activated nao confirma bonus no servidor.'}
