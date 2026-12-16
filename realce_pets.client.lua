@@ -1,9 +1,9 @@
--- V7 | PETS POR VALOR | BUILD V7-20261216-A
--- Pets por Valor v7 | Auto Egg com frenagem por velocidade e direção no gelo.
+-- V8 | PETS POR VALOR | BUILD V8-20261216-A
+-- Pets por Valor v8 | Funções existentes e diagnóstico passivo do primeiro toque no 2x.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V7"
-local BUILD = "V7-20261216-A"
+local VERSION = "V8"
+local BUILD = "V8-20261216-A"
 print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
 local request = ...
 local Players = game:GetService("Players")
@@ -12,8 +12,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV7"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6',ID})do
+local ID = "PetsPorValorV8"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -45,7 +45,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local badge = ui("TextLabel",{
-    Name="VersaoV7",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
+    Name="VersaoV8",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
     Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
     BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
     Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
@@ -54,7 +54,7 @@ local badge = ui("TextLabel",{
 },gui)
 task.delay(6,function()if badge.Parent then badge:Destroy()end end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV7_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV8_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -405,7 +405,7 @@ local eggButton,eggStatus
 local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
-local EGG_BIND='PetsAutoEggV7_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV8_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -806,6 +806,163 @@ Run:BindToRenderStep(EGG_BIND,Enum.RenderPriority.Character.Value+1,function(dt)
     if not ok then setEggActive(false)eggRun.state='Erro de movimento'end
 end)
 
+-- Diagnóstico do primeiro botão de interface ativado após armar.
+-- Eventos comuns de GUI e de toque. Não executa callbacks, remotes ou cliques artificiais.
+local speedButton,speedStatus
+local speed={armed=false,serial=0,listeners={},captured=nil,pending=nil,watched={}}
+local SPEED_SAMPLES={.1,.5,1,2}
+local function speedOwn(obj)
+    return obj==gui or obj:IsDescendantOf(gui)
+end
+local function speedVisible(obj)
+    local node=obj
+    while node and node~=playerGui do
+        if node:IsA('GuiObject')and not node.Visible then return false end
+        if node:IsA('LayerCollector')and not node.Enabled then return false end
+        node=node.Parent
+    end
+    return node==playerGui
+end
+local function speedSnapshot(obj)
+    local out={}
+    local function add(k,v)out[#out+1]=k..'='..clean(v)end
+    local ok=pcall(function()
+        add('Caminho',path(obj))add('Classe',obj.ClassName)
+        add('Parent',obj.Parent and path(obj.Parent)or 'nil')
+        add('Visivel_logico',speedVisible(obj))
+        if obj:IsA('GuiObject')then
+            add('Visible',obj.Visible)add('Active',obj.Active)
+            add('Posicao',string.format('%.1f,%.1f',obj.AbsolutePosition.X,obj.AbsolutePosition.Y))
+            add('Tamanho',string.format('%.1f,%.1f',obj.AbsoluteSize.X,obj.AbsoluteSize.Y))
+        end
+        if obj:IsA('TextButton')or obj:IsA('TextLabel')then add('Texto',obj.Text)end
+        if obj:IsA('ImageButton')or obj:IsA('ImageLabel')then add('Imagem',obj.Image)end
+        if obj:IsA('GuiButton')then add('AutoButtonColor',obj.AutoButtonColor)add('Modal',obj.Modal)end
+        local parent=obj.Parent
+        for _=1,3 do
+            if not parent or parent==playerGui then break end
+            add('Ancestral',parent.ClassName..' '..path(parent))
+            parent=parent.Parent
+        end
+        local descendants=obj:GetDescendants()
+        local count=0
+        for _,node in ipairs(descendants)do
+            if node:IsA('TextLabel')or node:IsA('TextButton')then
+                add('Etiqueta',path(node)..' '..node.Text)
+                count=count+1 if count>=8 then break end
+            end
+        end
+    end)
+    if not ok then add('Leitura','objeto removido ou dado indisponivel')end
+    return out
+end
+local function speedDetach()
+    for _,c in ipairs(speed.listeners)do c:Disconnect()end
+    speed.listeners={}speed.watched={}
+end
+local function speedListen(signal,callback)
+    speed.listeners[#speed.listeners+1]=signal:Connect(callback)
+end
+local function speedFinish(obj,source,input,count,before,initialPath)
+    if not alive or not speed.armed or speedOwn(obj)then return end
+    speed.armed=false
+    speedDetach()
+    speed.captured={object=obj,path=initialPath or path(obj),source=source,input=tostring(input),clickCount=count,
+        time=now,before=before or speedSnapshot(obj),samples={},nextSample=1}
+    speed.pending=nil
+    if speedButton then speedButton.Text='Gravar 2x'end
+    if speedStatus then speedStatus.Text='Capturado · aguarde 2 s'end
+end
+local function speedWatch(obj)
+    if not speed.armed or speed.watched[obj]or speedOwn(obj)or not obj:IsA('GuiButton')then return end
+    speed.watched[obj]=true
+    speedListen(obj.Activated,function(input,count)
+        if not speed.armed then return end
+        local pending=speed.pending
+        local before=pending and pending.object==obj and pending.before
+        local initialPath=pending and pending.object==obj and pending.path
+        speedFinish(obj,'GuiButton.Activated',input and input.UserInputType or 'NA',count,before,initialPath)
+    end)
+end
+local function speedHits(position)
+    local ok,hits=pcall(function()return playerGui:GetGuiObjectsAtPosition(position.X,position.Y)end)
+    if not ok then return end
+    -- Nunca escolhe um botão do jogo que esteja por baixo do nosso painel.
+    for _,obj in ipairs(hits)do if speedOwn(obj)then return end end
+    local fallback
+    for _,obj in ipairs(hits)do
+        if speedVisible(obj)then
+            local button=obj:IsA('GuiButton')and obj or obj:FindFirstAncestorWhichIsA('GuiButton')
+            if button and not speedOwn(button)then return button end
+            if not fallback and obj:IsA('GuiObject')and obj.Active then fallback=obj end
+        end
+    end
+    return fallback
+end
+local function armSpeed()
+    if speed.armed then
+        speed.armed=false speed.pending=nil speed.serial=speed.serial+1 speedDetach()
+        speedButton.Text='Gravar 2x'speedStatus.Text='Cancelado'
+        return
+    end
+    speedDetach()speed.serial=speed.serial+1
+    speed.armed=true speed.captured=nil speed.pending=nil
+    speedButton.Text='Cancelar 2x'speedStatus.Text='Toque no 2x do jogo'
+    speedListen(playerGui.DescendantAdded,speedWatch)
+    speedListen(UIS.InputBegan,function(input)
+        if not speed.armed then return end
+        if input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+        local hit=speedHits(input.Position)
+        if not hit then return end
+        speed.pending={input=input,object=hit,start=input.Position,path=path(hit),before=speedSnapshot(hit)}
+    end)
+    speedListen(UIS.InputEnded,function(input)
+        local pending=speed.pending
+        if not speed.armed or not pending or pending.input~=input then return end
+        local delta=input.Position-pending.start
+        if Vector2.new(delta.X,delta.Y).Magnitude>12 then speed.pending=nil return end
+        local serial=speed.serial
+        -- Dá prioridade ao Activated normal. O fallback registra apenas o toque observado.
+        task.defer(function()
+            if alive and speed.armed and speed.serial==serial and speed.pending==pending then
+                speedFinish(pending.object,'Toque observado; Activated nao confirmado',input.UserInputType,nil,pending.before,pending.path)
+            end
+        end)
+    end)
+    for _,obj in ipairs(playerGui:GetDescendants())do speedWatch(obj)end
+end
+local function tickSpeed()
+    local capture=speed.captured
+    if not capture then return end
+    local age=now-capture.time
+    while capture.nextSample<=#SPEED_SAMPLES and age>=SPEED_SAMPLES[capture.nextSample]do
+        local offset=SPEED_SAMPLES[capture.nextSample]
+        capture.samples[#capture.samples+1]={offset=offset,rows=speedSnapshot(capture.object)}
+        capture.nextSample=capture.nextSample+1
+    end
+    if speedStatus and capture.nextSample>#SPEED_SAMPLES then speedStatus.Text='Pronto · abra Relatorio'end
+end
+local function speedReport()
+    local out={'-- SPEED 2X | PRIMEIRO CLIQUE --',
+        'A leitura usa apenas UI local. Uma ativacao ou mudanca visual nao confirma o bonus no servidor.',
+        'Nao dispara callbacks nem remotes. Sem hooks e sem cliques artificiais.'}
+    local c=speed.captured
+    if not c then
+        out[#out+1]=speed.armed and 'ARMADO aguardando primeiro botao fora do GUI' or 'Nenhum clique capturado'
+        return out
+    end
+    out[#out+1]='CLIQUE_UNICO caminho='..c.path
+    out[#out+1]='Fonte='..c.source..' entrada='..c.input..' contagem_nativa='..tostring(c.clickCount)
+    out[#out+1]='-- LEITURA NO TOQUE / ATIVACAO --'
+    for _,row in ipairs(c.before)do out[#out+1]=row end
+    for _,sample in ipairs(c.samples)do
+        out[#out+1]=string.format('-- DEPOIS +%.1fs --',sample.offset)
+        for _,row in ipairs(sample.rows)do out[#out+1]=row end
+    end
+    if c.nextSample<=#SPEED_SAMPLES then out[#out+1]='Coleta posterior ainda em andamento; aguarde 2 segundos e reabra.'end
+    return out
+end
+
 local function report()
     recording=false
     local result={'PETS POR VALOR '..VERSION..' | BUILD='..BUILD..' | PlaceId='..game.PlaceId,
@@ -818,12 +975,13 @@ local function report()
     result[#result+1]='-- AUTO EGG --'
     result[#result+1]='Ativo='..tostring(eggRun.active)..' freando='..tostring(eggRun.parked~=nil)..' estado='..eggRun.state
     for _,line in ipairs(eggRun.trace)do result[#result+1]=line end
+    for _,row in ipairs(speedReport())do result[#result+1]=row end
     result[#result+1]='-- EVENTOS RECENTES --'
     for _,line in ipairs(lines)do result[#result+1]=line end
     return table.concat(result,"\n")
 end
 local panel=ui("Frame",{Name="Painel",AnchorPoint=Vector2.new(0.5,1),Position=UDim2.new(0.5,0,1,-104),
-    Size=UDim2.fromOffset(312,264),BackgroundColor3=Color3.fromRGB(18,21,30),BorderSizePixel=0},gui)
+    Size=UDim2.fromOffset(312,304),BackgroundColor3=Color3.fromRGB(18,21,30),BorderSizePixel=0},gui)
 ui("UICorner",{CornerRadius=UDim.new(0,12)},panel)
 local title=ui("TextLabel",{Text="Pets por Valor · "..VERSION,Position=UDim2.fromOffset(12,6),Size=UDim2.fromOffset(240,28),
     BackgroundTransparency=1,TextColor3=Color3.fromRGB(240,244,255),Font=Enum.Font.GothamBold,TextSize=16,
@@ -850,7 +1008,7 @@ local namesButton=button('Nomes Todos',12,125,140)
 local noticesButton=button('Avisos ON',160,125,140)
 local nearButton=button('Ler perto',12,166,88)
 local miniButton=button('Ocultar',108,166,92)
-status=ui('TextLabel',{Text='Mínimo 10T/s · Todos',Position=UDim2.fromOffset(12,244),Size=UDim2.fromOffset(288,16),
+status=ui('TextLabel',{Text='Mínimo 10T/s · Todos',Position=UDim2.fromOffset(12,284),Size=UDim2.fromOffset(288,16),
     BackgroundTransparency=1,TextColor3=Color3.fromRGB(174,190,218),Font=Enum.Font.Gotham,TextSize=11},panel)
 local mini=button('Pets',12,130,60,gui)
 mini.Visible=false
@@ -858,6 +1016,10 @@ eggButton=button('Auto Egg OFF',12,205,128)
 eggStatus=ui('TextLabel',{Text='Desligado',Position=UDim2.fromOffset(148,205),Size=UDim2.fromOffset(152,32),
     BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
 connect(eggButton.Activated,function()setEggActive(not eggRun.active)end)
+speedButton=button('Gravar 2x',12,245,128)
+speedStatus=ui('TextLabel',{Text='Primeiro clique do jogo',Position=UDim2.fromOffset(148,245),Size=UDim2.fromOffset(152,32),
+    BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
+connect(speedButton.Activated,armSpeed)
 local function refreshFilters()
     for _,root in ipairs(roots)do inspect(root,false,true)end
 end
@@ -995,6 +1157,7 @@ local function close()
     if not alive then return end
     setEggActive(false)
     Run:UnbindFromRenderStep(EGG_BIND)
+    speed.armed=false speed.pending=nil speed.serial=speed.serial+1 speedDetach()
     alive=false
     for _,c in ipairs(links)do c:Disconnect()end
     for root in pairs(markers)do clear(root)end
@@ -1009,6 +1172,7 @@ connect(gui.Destroying,close)
 connect(Run.Heartbeat,function(dt)
     now=now+dt elapsed=elapsed+dt
     tickNotices()
+    tickSpeed()
     eggRun.controlElapsed=(eggRun.controlElapsed or 0)+dt
     if eggRun.active and (eggRun.urgent or eggRun.controlElapsed>=.05)then
         eggRun.urgent=false eggRun.controlElapsed=0
