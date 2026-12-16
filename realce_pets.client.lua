@@ -1,9 +1,9 @@
--- V13 | PETS POR VALOR | BUILD V13-20261216-A
--- Pets por Valor v13 | Ir ao pet por valor, Auto Egg, ESP, avisos e clique ×2.
+-- V14 | PETS POR VALOR | BUILD V14-20261216-A
+-- Pets por Valor v14 | Ir ao pet por valor, Auto Egg, ESP, avisos e clique ×2.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V13"
-local BUILD = "V13-20261216-A"
+local VERSION = "V14"
+local BUILD = "V14-20261216-A"
 print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
 local request = ...
 local Players = game:GetService("Players")
@@ -12,8 +12,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV13"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12',ID})do
+local ID = "PetsPorValorV14"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -45,7 +45,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local badge = ui("TextLabel",{
-    Name="VersaoV13",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
+    Name="VersaoV14",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
     Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
     BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
     Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
@@ -54,7 +54,7 @@ local badge = ui("TextLabel",{
 },gui)
 task.delay(6,function()if badge.Parent then badge:Destroy()end end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV13_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV14_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -405,7 +405,7 @@ local eggButton,eggStatus,petRun
 local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
-local EGG_BIND='PetsAutoEggV13_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV14_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -1404,8 +1404,11 @@ local namesButton=button('Nomes Todos',12,125,140)
 local noticesButton=button('Avisos ON',160,125,140)
 local nearButton=button('Ler perto',12,166,88)
 local miniButton=button('Ocultar',108,166,92)
-status=ui('TextLabel',{Text='Mínimo 10T/s · Todos',Position=UDim2.fromOffset(12,364),Size=UDim2.fromOffset(288,16),
-    BackgroundTransparency=1,TextColor3=Color3.fromRGB(174,190,218),Font=Enum.Font.Gotham,TextSize=11},panel)
+local footer=ui('Frame',{Name='ArrastarBase',Position=UDim2.fromOffset(6,358),Size=UDim2.fromOffset(300,22),
+    BackgroundColor3=Color3.fromRGB(43,51,71),BackgroundTransparency=.35,BorderSizePixel=0,Active=true},panel)
+ui('UICorner',{CornerRadius=UDim.new(0,6)},footer)
+status=ui('TextLabel',{Text='Mínimo 10T/s · Todos',Position=UDim2.fromOffset(6,3),Size=UDim2.fromOffset(288,16),
+    BackgroundTransparency=1,TextColor3=Color3.fromRGB(174,190,218),Font=Enum.Font.Gotham,TextSize=11,Active=true},footer)
 local mini=button('Pets',12,130,60,gui)
 mini.Visible=false
 eggButton=button('Auto Egg OFF',12,205,128)
@@ -1549,19 +1552,49 @@ connect(nearButton.Activated,readNear)
 connect(miniButton.Activated,function()panel.Visible=false mini.Visible=true end)
 connect(mini.Activated,function()panel.Visible=true mini.Visible=false end)
 local drag
-connect(title.InputBegan,function(input)
+local panelScale=ui('UIScale',{Scale=1},panel)
+local lastViewX,lastViewY
+local function fitPanel()
+    local camera=workspace.CurrentCamera
+    local viewport=camera and camera.ViewportSize
+    if not viewport or viewport.X<=16 or viewport.Y<=48 then return end
+    local scale=math.min(1,(viewport.X-16)/312,(viewport.Y-48)/384)
+    local width,height=312*scale,384*scale
+    local p,a=panel.Position,panel.AnchorPoint
+    local x=p.X.Scale*viewport.X+p.X.Offset-a.X*width
+    local y=p.Y.Scale*viewport.Y+p.Y.Offset-a.Y*height
+    panelScale.Scale=scale
+    panel.AnchorPoint=Vector2.new(0,0)
+    panel.Position=UDim2.fromOffset(math.clamp(x,8,math.max(8,viewport.X-width-8)),
+        math.clamp(y,40,math.max(40,viewport.Y-height-8)))
+    lastViewX,lastViewY=viewport.X,viewport.Y
+end
+local function beginDrag(input)
     if input.UserInputType==Enum.UserInputType.Touch or input.UserInputType==Enum.UserInputType.MouseButton1 then
-        drag={input=input,start=input.Position,position=panel.Position}
+        fitPanel()
+        drag={input=input,start=input.Position,position=panel.Position,mouse=input.UserInputType==Enum.UserInputType.MouseButton1}
     end
-end)
+end
+connect(title.InputBegan,beginDrag)
+connect(footer.InputBegan,beginDrag)
+connect(status.InputBegan,beginDrag)
 connect(UIS.InputChanged,function(input)
-    if drag and (input==drag.input or input.UserInputType==Enum.UserInputType.MouseMovement)then
+    if drag and(input==drag.input or(drag.mouse and input.UserInputType==Enum.UserInputType.MouseMovement))then
         local delta=input.Position-drag.start
-        panel.Position=UDim2.new(drag.position.X.Scale,drag.position.X.Offset+delta.X,
-            drag.position.Y.Scale,drag.position.Y.Offset+delta.Y)
+        panel.Position=UDim2.fromOffset(drag.position.X.Offset+delta.X,drag.position.Y.Offset+delta.Y)
+        fitPanel()
     end
 end)
-connect(UIS.InputEnded,function(input)if drag and input==drag.input then drag=nil end end)
+connect(UIS.InputEnded,function(input)
+    if drag and(input==drag.input or(drag.mouse and input.UserInputType==Enum.UserInputType.MouseButton1))then drag=nil end
+end)
+fitPanel()
+connect(Run.RenderStepped,function()
+    local camera=workspace.CurrentCamera
+    local viewport=camera and camera.ViewportSize
+    if viewport and(viewport.X~=lastViewX or viewport.Y~=lastViewY)then drag=nil fitPanel()end
+end)
+
 local function close()
     if not alive then return end
     petRun.setEnabled(false)
