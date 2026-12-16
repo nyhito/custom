@@ -1,9 +1,9 @@
--- V5 | PETS POR VALOR | BUILD V5-20261216-A
--- Pets por Valor v5 | Valor sem corte de distância, avisos compactos e Auto Egg opcional.
+-- V6 | PETS POR VALOR | BUILD V6-20261216-A
+-- Pets por Valor v6 | Auto Egg com trava no gelo e liberação após a quebra.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V5"
-local BUILD = "V5-20261216-A"
+local VERSION = "V6"
+local BUILD = "V6-20261216-A"
 print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
 local request = ...
 local Players = game:GetService("Players")
@@ -12,8 +12,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV5"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4',ID})do
+local ID = "PetsPorValorV6"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -45,7 +45,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local badge = ui("TextLabel",{
-    Name="VersaoV5",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
+    Name="VersaoV6",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
     Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
     BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
     Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
@@ -54,7 +54,7 @@ local badge = ui("TextLabel",{
 },gui)
 task.delay(6,function()if badge.Parent then badge:Destroy()end end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV5_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV6_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -402,9 +402,9 @@ end
 -- Auto Egg navega com Humanoid:Move. O Auto Swing existente faz os golpes.
 local Paths=game:GetService('PathfindingService')
 local eggButton,eggStatus
-local EGG_STANDOFF=2.0
+local EGG_STANDOFF=1.5
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
-local EGG_BIND='PetsAutoEggV5_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV6_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -479,7 +479,7 @@ local function eggGeometry(info,position)
     local direction
     if gap>.001 then direction=outside.Unit else direction=Vector3.new(0,0,p.Z>=0 and 1 or -1) z=direction.Z*hz end
     local point=info.cf:PointToWorldSpace(Vector3.new(x,0,z)+direction*EGG_STANDOFF)
-    return gap<=EGG_STANDOFF+.5 and vertical,point
+    return gap<=EGG_STANDOFF+.35 and vertical,point
 end
 local function releaseEggRoute()
     eggRun.token=eggRun.token+1
@@ -490,8 +490,73 @@ local function releaseEggRoute()
     if r.walking and r.hum.Parent then r.hum:Move(Vector3.zero,false)end
     if r.path and not r.pending then r.path:Destroy()end
 end
+local function ownEggFreeze(root)
+    return eggRun.freeze and eggRun.freeze.root==root
+end
+local function releaseEggFreeze()
+    local frozen=eggRun.freeze
+    if not frozen then return end
+    eggRun.freeze=nil
+    local ok=pcall(function()
+        -- Não reaplica a velocidade de deslizamento anterior.
+        if frozen.root.Anchored then
+            frozen.root.AssemblyLinearVelocity=Vector3.zero
+            frozen.root.AssemblyAngularVelocity=Vector3.zero
+            frozen.root.Anchored=frozen.before
+        end
+    end)
+    if not ok then errors=errors+1 eggLog('FREEZE_FALHA_RESTAURAR')
+    else eggLog('FREEZE_LIBERADO')end
+end
+local function freezeEgg(hum,root)
+    if ownEggFreeze(root)and root.Anchored then return true end
+    releaseEggFreeze()
+    if root.Anchored then return false end
+    eggRun.freeze={root=root,before=root.Anchored}
+    hum:Move(Vector3.zero,false)
+    root.AssemblyLinearVelocity=Vector3.zero
+    root.AssemblyAngularVelocity=Vector3.zero
+    root.Anchored=true
+    eggLog('FREEZE_ATIVO '..(eggRun.target and eggRun.target.Name or '?'))
+    return true
+end
+local function disconnectEggWatch()
+    for _,connection in ipairs(eggRun.targetLinks or {})do connection:Disconnect()end
+    eggRun.targetLinks={} eggRun.refreshWatch=false
+end
+local function watchEggTarget(root)
+    disconnectEggWatch()
+    local function wake()if alive and eggRun.active then eggRun.urgent=true end end
+    local function listen(signal)eggRun.targetLinks[#eggRun.targetLinks+1]=signal:Connect(wake)end
+    listen(root.AncestryChanged)
+    local function structure()
+        eggRun.refreshWatch=true wake()
+    end
+    eggRun.targetLinks[#eggRun.targetLinks+1]=root.DescendantAdded:Connect(structure)
+    eggRun.targetLinks[#eggRun.targetLinks+1]=root.DescendantRemoving:Connect(structure)
+    local nodes=root:GetDescendants()
+    table.insert(nodes,1,root)
+    for i,node in ipairs(nodes)do
+        if i>160 then break end
+        if node==root or node:IsA('Model')or node:IsA('BasePart')then listen(node.AttributeChanged)end
+        if node:IsA('Humanoid')then listen(node:GetPropertyChangedSignal('Health'))end
+        local key=normalize(node.Name):gsub(' ','')
+        if HEALTH[key]or FLAGS[key]or key=='state'or key=='status'or key=='phase' then
+            if node:IsA('NumberValue')or node:IsA('IntValue')or node:IsA('BoolValue')or node:IsA('StringValue')then
+                listen(node:GetPropertyChangedSignal('Value'))
+            elseif node:IsA('TextLabel')or node:IsA('TextButton')then
+                listen(node:GetPropertyChangedSignal('Text'))
+            end
+        elseif key=='healthlabel'or key=='healthtext'or key=='hplabel'then
+            if node:IsA('TextLabel')then listen(node:GetPropertyChangedSignal('Text'))end
+        end
+    end
+end
+
 local function setEggActive(value)
     eggRun.active=value
+    releaseEggFreeze()
+    disconnectEggWatch()
     releaseEggRoute()
     eggRun.target=nil eggRun.info=nil eggRun.nextSearch=now
     eggRun.state=value and 'Procurando ovo' or 'Desligado'
@@ -500,6 +565,8 @@ local function setEggActive(value)
 end
 local function finishEgg(reason,cooldown)
     local target=eggRun.target
+    releaseEggFreeze()
+    disconnectEggWatch()
     if target then
         eggLog('EGG_FIM '..target.Name..' motivo='..reason)
         eggRun.skips[target]=now+(cooldown or 5)
@@ -524,6 +591,7 @@ local function selectEgg(root)
         if not info.done then
             eggRun.target,eggRun.info=candidate.root,info
             eggRun.attempts=0 eggRun.state='Indo ao ovo'
+            watchEggTarget(candidate.root)
             eggLog('EGG_ALVO '..candidate.root.Name..' vida='..tostring(info.health)..' fonte='..tostring(info.source))
             for _,signal in ipairs(info.signals)do eggLog('EGG_SINAL '..signal)end
             if not info.health then eggLog('EGG_SEM_VIDA aguardando estado de quebra ou remocao local')end
@@ -572,17 +640,23 @@ local function tickEgg()
     if not eggRun.active then return end
     local hum,root=avatarBody()
     if not hum then
+        releaseEggFreeze()disconnectEggWatch()
         releaseEggRoute()eggRun.target=nil eggRun.state='Aguardando personagem' return
     end
-    if hum.Sit or hum.PlatformStand or root.Anchored or hum.WalkSpeed<=0 then
-        releaseEggRoute()eggRun.state='Movimento indisponivel' return
+    if eggRun.freeze and not ownEggFreeze(root)then releaseEggFreeze()end
+    if hum.Sit or hum.PlatformStand or (root.Anchored and not ownEggFreeze(root))
+        or (hum.WalkSpeed<=0 and not ownEggFreeze(root))then
+        releaseEggFreeze()releaseEggRoute()eggRun.state='Movimento indisponivel' return
     end
-    if eggRun.route and eggRun.route.hum~=hum then releaseEggRoute()eggRun.target=nil end
+    if eggRun.route and eggRun.route.hum~=hum then
+        releaseEggFreeze()disconnectEggWatch()releaseEggRoute()eggRun.target=nil
+    end
     if not eggRun.target and now>=eggRun.nextSearch then
         eggRun.nextSearch=now+.6
         selectEgg(root)
     end
     if not eggRun.target then return end
+    if eggRun.refreshWatch then watchEggTarget(eggRun.target)end
     local info=eggInfo(eggRun.target)
     if info.done then
         finishEgg(info.reason)
@@ -595,11 +669,12 @@ local function tickEgg()
         eggLog('EGG_VIDA '..eggRun.target.Name..'='..tostring(info.health))
     end
     eggRun.info=info
-    if eggGeometry(info,root.Position)then
-        releaseEggRoute()
-        eggRun.state=info.health and 'Aguardando Auto Swing' or 'Aguardando quebra'
+    if eggGeometry(info,root.Position)and (ownEggFreeze(root)or hum.FloorMaterial~=Enum.Material.Air)then
+        releaseEggRoute()freezeEgg(hum,root)
+        eggRun.state=info.health and 'Travado · Auto Swing' or 'Travado · aguardando quebra'
         return
     end
+    releaseEggFreeze()
     local route=eggRun.route
     if route and route.pending then
         if now-route.started>8 then finishEgg('calculo_expirou',10)end
@@ -616,12 +691,21 @@ local function tickEgg()
     end
 end
 local function moveEgg(dt)
-    local r=eggRun.route
-    if not alive or not eggRun.active or not r or r.pending or r.failed or not r.points then return end
+    if not alive or not eggRun.active then return end
     local hum,root=avatarBody()
-    if hum~=r.hum or root~=r.root then return end
-    if not eggRun.target or not eggRun.target:IsDescendantOf(workspace)then return end
-    if hum.Sit or hum.PlatformStand or root.Anchored or hum.WalkSpeed<=0 then return end
+    if not hum or not eggRun.target or not eggRun.target:IsDescendantOf(workspace)then return end
+    if hum.Sit or hum.PlatformStand or (root.Anchored and not ownEggFreeze(root))
+        or (hum.WalkSpeed<=0 and not ownEggFreeze(root))then return end
+    local info=eggRun.info
+    -- Freia na entrada do alcance, no próprio frame, antes do próximo passo da rota.
+    if info and info.root==eggRun.target and not info.done and (ownEggFreeze(root)or hum.FloorMaterial~=Enum.Material.Air)
+        and eggGeometry(info,root.Position)then
+        releaseEggRoute()freezeEgg(hum,root)
+        eggRun.state=info.health and 'Travado · Auto Swing' or 'Travado · aguardando quebra'
+        return
+    end
+    local r=eggRun.route
+    if not r or r.pending or r.failed or not r.points or hum~=r.hum or root~=r.root then return end
     local point=r.points[r.index]
     if not point then r.failed='fim_rota' return end
     local delta=point.Position-root.Position
@@ -657,7 +741,7 @@ local function report()
         '-- ULTIMA LEITURA PERTO / INTERACAO --'}
     for _,line in ipairs(nearSnapshot)do result[#result+1]=line end
     result[#result+1]='-- AUTO EGG --'
-    result[#result+1]='Ativo='..tostring(eggRun.active)..' estado='..eggRun.state
+    result[#result+1]='Ativo='..tostring(eggRun.active)..' trava='..tostring(eggRun.freeze~=nil)..' estado='..eggRun.state
     for _,line in ipairs(eggRun.trace)do result[#result+1]=line end
     result[#result+1]='-- EVENTOS RECENTES --'
     for _,line in ipairs(lines)do result[#result+1]=line end
@@ -850,15 +934,17 @@ connect(gui.Destroying,close)
 connect(Run.Heartbeat,function(dt)
     now=now+dt elapsed=elapsed+dt
     tickNotices()
-    if recording and now>=expires then recording=false end
-    capture.Text=recording and ("Parar "..math.max(0,math.ceil(expires-now))) or "Gravar 45 s"
-    if elapsed<0.1 then return end
-    elapsed=0
-    if eggRun.active then
+    eggRun.controlElapsed=(eggRun.controlElapsed or 0)+dt
+    if eggRun.active and (eggRun.urgent or eggRun.controlElapsed>=.05)then
+        eggRun.urgent=false eggRun.controlElapsed=0
         local ok=safe(tickEgg)
         if not ok then setEggActive(false)eggRun.state='Erro, veja Relatorio'eggLog('ERRO_AUTO_EGG')end
     end
     eggStatus.Text=eggRun.state
+    if recording and now>=expires then recording=false end
+    capture.Text=recording and ("Parar "..math.max(0,math.ceil(expires-now))) or "Gravar 45 s"
+    if elapsed<0.1 then return end
+    elapsed=0
     local processed=0
     for root in pairs(dirty)do
         dirty[root]=nil
