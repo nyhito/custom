@@ -1,9 +1,9 @@
--- V12 | PETS POR VALOR | BUILD V12-20261216-A
--- Pets por Valor v12 | Detector do ×2 e teste de clique pela API pública, se disponível.
+-- V13 | PETS POR VALOR | BUILD V13-20261216-A
+-- Pets por Valor v13 | Ir ao pet por valor, Auto Egg, ESP, avisos e clique ×2.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V12"
-local BUILD = "V12-20261216-A"
+local VERSION = "V13"
+local BUILD = "V13-20261216-A"
 print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
 local request = ...
 local Players = game:GetService("Players")
@@ -12,8 +12,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV12"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11',ID})do
+local ID = "PetsPorValorV13"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -45,7 +45,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local badge = ui("TextLabel",{
-    Name="VersaoV12",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
+    Name="VersaoV13",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
     Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
     BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
     Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
@@ -54,7 +54,7 @@ local badge = ui("TextLabel",{
 },gui)
 task.delay(6,function()if badge.Parent then badge:Destroy()end end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV12_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV13_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -401,11 +401,11 @@ local function inspect(root,force,silent)
 end
 -- Auto Egg navega com Humanoid:Move. O Auto Swing existente faz os golpes.
 local Paths=game:GetService('PathfindingService')
-local eggButton,eggStatus
+local eggButton,eggStatus,petRun
 local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
-local EGG_BIND='PetsAutoEggV12_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV13_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -801,10 +801,221 @@ local function moveEgg(dt)
     driveEgg(hum,root,point.Position,cornerSpeed,dt)
 end
 Run:BindToRenderStep(EGG_BIND,Enum.RenderPriority.Character.Value+1,function(dt)
-    if not alive or not eggRun.active then return end
-    local ok=safe(moveEgg,dt)
-    if not ok then setEggActive(false)eggRun.state='Erro de movimento'end
+    if not alive then return end
+    if petRun and petRun.active then
+        local ok=safe(petRun.move,dt)
+        if not ok then petRun.setEnabled(false)petRun.state='Erro de movimento'end
+    elseif eggRun.active then
+        local ok=safe(moveEgg,dt)
+        if not ok then setEggActive(false)eggRun.state='Erro de movimento'end
+    end
 end)
+
+-- Etapa 1: pausa o Auto Egg, anda até o pet qualificado e para sem ancorar.
+petRun={enabled=false,active=false,token=0,nextSearch=0,attempts=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
+do
+    local function trace(text)
+        if #petRun.trace>=40 then table.remove(petRun.trace,1)end
+        petRun.trace[#petRun.trace+1]=string.format('+%.2f %s',now,clean(text))
+    end
+    local function releaseRoute()
+        petRun.token=petRun.token+1
+        local route=petRun.route petRun.route=nil
+        if not route then return end
+        if route.blocked then route.blocked:Disconnect()end
+        if route.walking and route.hum.Parent then route.hum:Move(Vector3.zero,false)end
+        if route.path and not route.pending then route.path:Destroy()end
+    end
+    local function stop(reason,skip)
+        local wasActive=petRun.active
+        if skip and petRun.target then petRun.skips[petRun.target]=now+15 end
+        releaseRoute()
+        petRun.active=false petRun.target=nil petRun.info=nil petRun.arrived=false petRun.attempts=0
+        if wasActive then
+            local hum,root=avatarBody()
+            if hum and root then brakeEgg(hum,root)end
+            restoreEggFacing()
+        end
+        petRun.state=reason
+        trace(reason)
+    end
+    function petRun.setEnabled(value)
+        petRun.enabled=value
+        stop(value and 'Aguardando pet' or 'Desligado')
+        petRun.nextSearch=now
+        if petRun.button then petRun.button.Text=value and 'Ir ao Pet ON'or 'Ir ao Pet OFF'end
+    end
+    local function worldPet(root)
+        local folder=workspace:FindFirstChild('WorldAnimals')
+        return folder and root and root:IsDescendantOf(folder)and not inBase(root)
+    end
+    local function choose()
+        local folder=workspace:FindFirstChild('WorldAnimals')
+        if not folder then petRun.state='Aguardando WorldAnimals'return end
+        local best,data
+        for _,root in ipairs(folder:GetChildren())do
+            if (root:IsA('Model')or root:IsA('BasePart'))and(not petRun.skips[root]or petRun.skips[root]<=now)then
+                local ok,info=safe(read,root)
+                if ok and info.confirmed and(not data or info.income>data.income)then best,data=root,info end
+            end
+        end
+        if not best then petRun.state='Aguardando pet ≥ '..rateText(minimum)return end
+        petRun.eggWasActive=eggRun.active
+        if eggRun.active then setEggActive(false)end
+        petRun.target=best petRun.active=true petRun.arrived=false petRun.attempts=0
+        petRun.info={root=best,cf=data.cf,size=data.size,done=false}
+        petRun.income=data.income petRun.name=data.name
+        petRun.state='Indo ao pet'
+        trace('PET_ALVO '..path(best)..' valor='..rateText(data.income)..' AutoEgg_pausado='..tostring(petRun.eggWasActive))
+    end
+local function planPetPath(hum,root,info)
+    releaseRoute()
+    brakeEgg(hum,root)
+    petRun.attempts=(petRun.attempts or 0)+1
+    local _,point=eggGeometry(info,root.Position)
+    local goal=Vector3.new(point.X,info.cf.Position.Y-info.size.Y/2+1,point.Z)
+    pcall(function()
+        local params=RaycastParams.new()
+        params.FilterType=Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances={me.Character,info.root,effects}
+        local origin=Vector3.new(point.X,info.cf.Position.Y+info.size.Y/2+12,point.Z)
+        local hit=workspace:Raycast(origin,Vector3.new(0,-180,0),params)
+        if hit then goal=hit.Position+Vector3.new(0,1,0)end
+    end)
+    local r={hum=hum,root=root,target=petRun.target,origin=root.Position,pending=true,started=now,best=math.huge,stalled=0,index=2}
+    local token=petRun.token
+    petRun.route=r petRun.state='Calculando rota'
+    task.defer(function()
+        local ok,points=pcall(function()
+            r.path=Paths:CreatePath({AgentRadius=2,AgentHeight=5,WaypointSpacing=4,
+                AgentCanJump=hum:GetStateEnabled(Enum.HumanoidStateType.Jumping)})
+            r.path:ComputeAsync(root.Position,goal)
+            if r.path.Status==Enum.PathStatus.Success then return r.path:GetWaypoints()end
+        end)
+        r.pending=false
+        if not alive or not petRun.active or petRun.route~=r or token~=petRun.token then
+            if r.path then r.path:Destroy()end
+            return
+        end
+        if not ok or not points or #points<2 then r.failed='sem_rota' return end
+        if planar(root.Position-r.origin).Magnitude>4 then r.failed='origem_mudou' return end
+        r.points=points
+        r.blocked=r.path.Blocked:Connect(function(index)
+            if petRun.route==r and index>=r.index then r.failed='obstaculo' end
+        end)
+        petRun.state='Indo ao pet'
+    end)
+end
+
+    function petRun.tick()
+        if not petRun.enabled then return end
+        local hum,root=avatarBody()
+        if not hum then
+            if petRun.active then stop('Aguardando personagem')else petRun.state='Aguardando personagem'end
+            return
+        end
+        if not petRun.active then
+            if now>=petRun.nextSearch then petRun.nextSearch=now+.15 choose()end
+            return
+        end
+        if now<(petRun.checkAt or 0)then return end
+        petRun.checkAt=now+.10
+        if not worldPet(petRun.target)then stop('Pet saiu do mapa')return end
+        local ok,data=safe(read,petRun.target)
+        if not ok or not data.confirmed then stop('Pet deixou de atender ao filtro')return end
+        petRun.info={root=petRun.target,cf=data.cf,size=data.size,done=false}
+        petRun.income=data.income
+        if hum.Sit or hum.PlatformStand or root.Anchored or hum.WalkSpeed<=0 then
+            releaseRoute()restoreEggFacing()petRun.state='Movimento indisponível'return
+        end
+        if petRun.route and(petRun.route.hum~=hum or petRun.route.root~=root)then releaseRoute()restoreEggFacing()end
+        if petRun.arrived then return end
+        local route=petRun.route
+        if route and route.pending then
+            if now-route.started>8 then stop('Cálculo de rota expirou',true)end
+            return
+        end
+        if route and route.failed then
+            local reason=route.failed releaseRoute()
+            if petRun.attempts>=2 then stop('Rota indisponível: '..reason,true)return end
+        end
+        if petRun.route and petRun.planCenter and planar(data.cf.Position-petRun.planCenter).Magnitude>4 then releaseRoute()end
+        if not petRun.route and hum.FloorMaterial~=Enum.Material.Air then
+            petRun.planCenter=data.cf.Position
+            planPetPath(hum,root,petRun.info)
+        end
+    end
+    function petRun.move(dt)
+        if not alive or not petRun.active then return end
+        local hum,root=avatarBody()
+        if not hum then return end
+        if not worldPet(petRun.target)then brakeEgg(hum,root)return end
+        if hum.Sit or hum.PlatformStand or root.Anchored or hum.WalkSpeed<=0 then return end
+        local info=petRun.info
+        if not info then brakeEgg(hum,root)return end
+        local near,_,gap,vertical=eggGeometry(info,root.Position)
+        local arrived=(near and hum.FloorMaterial~=Enum.Material.Air)
+            or(petRun.arrived and vertical and gap>=EGG_MIN_GAP and gap<=EGG_STANDOFF+2)
+        if arrived then
+            if not petRun.arrived then trace('CHEGOU '..path(petRun.target))end
+            petRun.arrived=true releaseRoute()
+            brakeEgg(hum,root)faceEgg(hum,root,info.cf.Position)
+            petRun.state='Chegou ao pet · parado'
+            return
+        end
+        petRun.arrived=false
+    local r=petRun.route
+    if not r or r.pending or r.failed or not r.points or hum~=r.hum or root~=r.root then
+        brakeEgg(hum,root)return
+    end
+    local point=r.points[r.index]
+    if not point then r.failed='fim_rota'brakeEgg(hum,root)return end
+    local grounded=hum.FloorMaterial~=Enum.Material.Air
+    while r.index<#r.points and grounded do
+        local delta=point.Position-root.Position
+        local distance=planar(delta).Magnitude
+        local previous=r.points[r.index-1]
+        local segment=previous and planar(point.Position-previous.Position)
+        local crossed=false
+        if segment and segment.Magnitude>.01 then
+            local fromEnd=planar(root.Position-point.Position)
+            local along=fromEnd:Dot(segment.Unit)
+            crossed=along>=0 and (fromEnd-segment.Unit*along).Magnitude<=2.75
+        end
+        if math.abs(delta.Y)>4.5 or not(distance<=1.25 or crossed)then break end
+        r.index=r.index+1 r.best=math.huge r.stalled=0
+        point=r.points[r.index]
+    end
+    if point.Action==Enum.PathWaypointAction.Custom then r.failed='acao_manual'brakeEgg(hum,root)return end
+    local distance=planar(point.Position-root.Position).Magnitude
+    if distance<r.best-.15 then r.best=distance r.stalled=0
+    else r.stalled=r.stalled+dt if r.stalled>2.5 then r.failed='sem_progresso'brakeEgg(hum,root)return end end
+    if grounded and point.Action==Enum.PathWaypointAction.Jump and r.jumped~=r.index then
+        r.jumped=r.index hum.Jump=true
+    end
+    local cornerSpeed=0
+    local nextPoint=r.points[r.index+1]
+    local previous=r.points[r.index-1]
+    if nextPoint and previous then
+        local incoming=planar(point.Position-previous.Position)
+        local outgoing=planar(nextPoint.Position-point.Position)
+        if incoming.Magnitude>.01 and outgoing.Magnitude>.01 then
+            cornerSpeed=hum.WalkSpeed*math.clamp((incoming.Unit:Dot(outgoing.Unit)+1)/2,.15,1)
+        end
+    end
+    r.walking=true
+    driveEgg(hum,root,point.Position,cornerSpeed,dt)
+end
+    function petRun.report()
+        local out={'-- IR AO PET | ETAPA 1 --',
+            'Ativo='..tostring(petRun.enabled)..' andando='..tostring(petRun.active)..' estado='..petRun.state,
+            'Alvo='..(petRun.target and path(petRun.target)or 'nenhum')..' valor='..rateText(petRun.active and petRun.income or nil),
+            'Maior valor entre os pets locais de WorldAnimals que atendem aos filtros. Bases excluidas.',
+            'Freio horizontal sem Anchored; preserva gravidade. Nao coleta nem entrega.'}
+        for _,line in ipairs(petRun.trace)do out[#out+1]=line end
+        return out
+    end
+end
 
 -- Diagnóstico do primeiro botão de interface ativado após armar.
 -- Eventos comuns de GUI e de toque. Não executa callbacks, remotes ou cliques artificiais.
@@ -970,7 +1181,7 @@ auto2x={enabled=false,appearances=0,attempts=0,activations=0}
 do
     -- 0.50 = centro; 0.72 = mais à direita e para baixo, dentro do botão.
     local CLICK_X,CLICK_Y=.72,.72
-    -- Ajuste acumulado: +20 px da V11 e mais 14 px da V12 em cada eixo.
+    -- Ajuste acumulado do ×2: +34 px em cada eixo, preservado da V12.
     local CLICK_EXTRA_X,CLICK_EXTRA_Y=34,34
     local APPEAR_DELAY,HOLD_TIME,RETRY_GAP=.20,.08,.18
     local target,listener,virtual,lastVisible,hiddenAt,visibleAt
@@ -1160,12 +1371,13 @@ local function report()
     for _,line in ipairs(eggRun.trace)do result[#result+1]=line end
     for _,row in ipairs(speedReport())do result[#result+1]=row end
     for _,row in ipairs(auto2x.report())do result[#result+1]=row end
+    for _,row in ipairs(petRun.report())do result[#result+1]=row end
     result[#result+1]='-- EVENTOS RECENTES --'
     for _,line in ipairs(lines)do result[#result+1]=line end
     return table.concat(result,"\n")
 end
 local panel=ui("Frame",{Name="Painel",AnchorPoint=Vector2.new(0.5,1),Position=UDim2.new(0.5,0,1,-104),
-    Size=UDim2.fromOffset(312,344),BackgroundColor3=Color3.fromRGB(18,21,30),BorderSizePixel=0},gui)
+    Size=UDim2.fromOffset(312,384),BackgroundColor3=Color3.fromRGB(18,21,30),BorderSizePixel=0},gui)
 ui("UICorner",{CornerRadius=UDim.new(0,12)},panel)
 local title=ui("TextLabel",{Text="Pets por Valor · "..VERSION,Position=UDim2.fromOffset(12,6),Size=UDim2.fromOffset(240,28),
     BackgroundTransparency=1,TextColor3=Color3.fromRGB(240,244,255),Font=Enum.Font.GothamBold,TextSize=16,
@@ -1192,14 +1404,17 @@ local namesButton=button('Nomes Todos',12,125,140)
 local noticesButton=button('Avisos ON',160,125,140)
 local nearButton=button('Ler perto',12,166,88)
 local miniButton=button('Ocultar',108,166,92)
-status=ui('TextLabel',{Text='Mínimo 10T/s · Todos',Position=UDim2.fromOffset(12,324),Size=UDim2.fromOffset(288,16),
+status=ui('TextLabel',{Text='Mínimo 10T/s · Todos',Position=UDim2.fromOffset(12,364),Size=UDim2.fromOffset(288,16),
     BackgroundTransparency=1,TextColor3=Color3.fromRGB(174,190,218),Font=Enum.Font.Gotham,TextSize=11},panel)
 local mini=button('Pets',12,130,60,gui)
 mini.Visible=false
 eggButton=button('Auto Egg OFF',12,205,128)
 eggStatus=ui('TextLabel',{Text='Desligado',Position=UDim2.fromOffset(148,205),Size=UDim2.fromOffset(152,32),
     BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
-connect(eggButton.Activated,function()setEggActive(not eggRun.active)end)
+connect(eggButton.Activated,function()
+    if petRun.active then petRun.setEnabled(false)end
+    setEggActive(not eggRun.active)
+end)
 speedButton=button('Gravar 2x',12,245,128)
 speedStatus=ui('TextLabel',{Text='Primeiro clique do jogo',Position=UDim2.fromOffset(148,245),Size=UDim2.fromOffset(152,32),
     BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
@@ -1208,6 +1423,11 @@ auto2x.button=button('2x OFF',12,285,128)
 auto2x.status=ui('TextLabel',{Text='Detector + cliques repetidos',Position=UDim2.fromOffset(148,285),Size=UDim2.fromOffset(152,32),
     BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
 connect(auto2x.button.Activated,function()auto2x.setEnabled(not auto2x.enabled)end)
+petRun.button=button('Ir ao Pet OFF',12,325,128)
+petRun.status=ui('TextLabel',{Text='Aguardando ativação',Position=UDim2.fromOffset(148,325),Size=UDim2.fromOffset(152,32),
+    BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
+connect(petRun.button.Activated,function()petRun.setEnabled(not petRun.enabled)end)
+
 local function refreshFilters()
     for _,root in ipairs(roots)do inspect(root,false,true)end
 end
@@ -1344,6 +1564,7 @@ end)
 connect(UIS.InputEnded,function(input)if drag and input==drag.input then drag=nil end end)
 local function close()
     if not alive then return end
+    petRun.setEnabled(false)
     setEggActive(false)
     Run:UnbindFromRenderStep(EGG_BIND)
     speed.armed=false speed.pending=nil speed.serial=speed.serial+1 speedDetach()
@@ -1362,6 +1583,9 @@ connect(gui.Destroying,close)
 connect(Run.Heartbeat,function(dt)
     now=now+dt elapsed=elapsed+dt
     tickNotices()
+    local okPet=safe(petRun.tick)
+    if not okPet then petRun.setEnabled(false)petRun.state='Erro · veja relatório'end
+    petRun.status.Text=petRun.state
     tickSpeed()
     local ok2x=safe(auto2x.tick)
     if not ok2x then auto2x.setEnabled(false)auto2x.status.Text="Erro no detector · veja relatório"end
