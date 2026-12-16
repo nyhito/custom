@@ -1,9 +1,9 @@
--- V4 | PETS POR VALOR | BUILD V4-20261216-A
--- Pets por Valor v4 | Caixa 3D, realce vermelho e avisos de um segundo.
+-- V5 | PETS POR VALOR | BUILD V5-20261216-A
+-- Pets por Valor v5 | Valor sem corte de distância, avisos compactos e Auto Egg opcional.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V4"
-local BUILD = "V4-20261216-A"
+local VERSION = "V5"
+local BUILD = "V5-20261216-A"
 print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
 local request = ...
 local Players = game:GetService("Players")
@@ -12,8 +12,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV4"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3',ID})do
+local ID = "PetsPorValorV5"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -28,7 +28,6 @@ local PETS = {
 }
 local ALIASES = {beuzebu="beuzebu",belzebu="beuzebu",beelzebu="beuzebu",abdo="abdo",akz="akz"}
 local minimum, infernalOnly, namesOnly = 10e12, false, false
-local IGNORE_RADIUS = 200
 local notificationsEnabled = true
 local dirty, nearSnapshot = {}, {}
 local alive, enabled, recording = true, true, false
@@ -46,7 +45,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local badge = ui("TextLabel",{
-    Name="VersaoV4",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
+    Name="VersaoV5",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
     Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
     BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
     Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
@@ -55,7 +54,7 @@ local badge = ui("TextLabel",{
 },gui)
 task.delay(6,function()if badge.Parent then badge:Destroy()end end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV4_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV5_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -276,30 +275,30 @@ end
 -- Três avisos no máximo, sem fila atrasada. Vida total de um segundo.
 local notices, noticeSerial, noticeCount = {}, 0, 0
 local noticeLayer=ui('Frame',{Name='Avisos',AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-16,0,78),
-    Size=UDim2.fromOffset(288,260),BackgroundTransparency=1,Active=false},gui)
+    Size=UDim2.fromOffset(224,200),BackgroundTransparency=1,Active=false},gui)
 local function notice(data)
     if not notificationsEnabled then return end
     if #notices==3 then notices[1].card:Destroy()table.remove(notices,1)end
     noticeSerial=noticeSerial+1 noticeCount=noticeCount+1
-    local card=ui('CanvasGroup',{Name='Aviso_'..noticeSerial,Size=UDim2.new(1,0,0,76),
+    local card=ui('CanvasGroup',{Name='Aviso_'..noticeSerial,Size=UDim2.new(1,0,0,58),
         BackgroundColor3=Color3.fromRGB(0,0,0),BackgroundTransparency=0,
         BorderSizePixel=0,GroupTransparency=1,Active=false},noticeLayer)
     ui('UICorner',{CornerRadius=UDim.new(0,12)},card)
     ui('UIStroke',{Color=Color3.fromRGB(65,65,65),Transparency=0.3,Thickness=1},card)
-    ui('Frame',{Position=UDim2.fromOffset(0,18),Size=UDim2.fromOffset(3,40),
+    ui('Frame',{Position=UDim2.fromOffset(0,14),Size=UDim2.fromOffset(3,30),
         BorderSizePixel=0,BackgroundColor3=Color3.fromRGB(255,48,58)},card)
-    ui('TextLabel',{Name='Valor',Position=UDim2.fromOffset(17,10),Size=UDim2.new(1,-34,0,30),
-        BackgroundTransparency=1,Text='$'..rateText(data.income),Font=Enum.Font.GothamBold,TextSize=22,
+    ui('TextLabel',{Name='Valor',Position=UDim2.fromOffset(14,6),Size=UDim2.new(1,-28,0,25),
+        BackgroundTransparency=1,Text='$'..rateText(data.income),Font=Enum.Font.GothamBold,TextSize=18,
         TextColor3=Color3.fromRGB(255,255,255),TextXAlignment=Enum.TextXAlignment.Left,Active=false},card)
-    ui('TextLabel',{Name='Raridade',Position=UDim2.fromOffset(17,43),Size=UDim2.new(1,-34,0,20),
-        BackgroundTransparency=1,Text=data.rarityText,Font=Enum.Font.GothamMedium,TextSize=13,
+    ui('TextLabel',{Name='Raridade',Position=UDim2.fromOffset(14,32),Size=UDim2.new(1,-28,0,18),
+        BackgroundTransparency=1,Text=data.rarityText,Font=Enum.Font.GothamMedium,TextSize=11,
         TextColor3=Color3.fromRGB(255,255,255),TextTransparency=0.15,
         TextXAlignment=Enum.TextXAlignment.Left,Active=false},card)
     notices[#notices+1]={card=card,start=now}
 end
 local function tickNotices()
     local cam=workspace.CurrentCamera
-    if cam then noticeLayer.Size=UDim2.fromOffset(math.min(288,math.max(160,cam.ViewportSize.X-32)),260)end
+    if cam then noticeLayer.Size=UDim2.fromOffset(math.min(224,math.max(160,cam.ViewportSize.X-32)),200)end
     for i=#notices,1,-1 do
         local row=notices[i]
         local age=now-row.start
@@ -310,7 +309,7 @@ local function tickNotices()
         local alpha=age<0.1 and age/0.1 or (age>0.75 and (1-age)/0.25 or 1)
         alpha=math.clamp(alpha,0,1)
         row.card.GroupTransparency=1-alpha
-        row.card.Position=UDim2.fromOffset(math.floor(8*(1-alpha)),(i-1)*84)
+        row.card.Position=UDim2.fromOffset(math.floor(8*(1-alpha)),(i-1)*64)
     end
 end
 local function clearNotices()
@@ -318,14 +317,6 @@ local function clearNotices()
     notices={}
 end
 
-local function distanceAllowed(root,data)
-    local avatar=me.Character
-    local mine=avatar and avatar:FindFirstChild('HumanoidRootPart')
-    if not mine then return false end
-    local anchor=bodyOf(root)
-    local position=anchor and anchor.Position or (data.cf and data.cf.Position)
-    return position~=nil and (position-mine.Position).Magnitude>IGNORE_RADIUS
-end
 local function clear(root)
     local marker=markers[root]
     if marker then marker.group:Destroy()markers[root]=nil end
@@ -342,7 +333,7 @@ local function makeBox(root,data)
             LineThickness=0.035,SurfaceTransparency=1,Transparency=0,Visible=true},group)
         local light=ui('Highlight',{Name='Realce',Adornee=root,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop,
             FillColor=red,OutlineColor=red,FillTransparency=0.86,OutlineTransparency=0.15,Enabled=true},group)
-        local tag=ui('BillboardGui',{Name='ValorPet',Adornee=anchor,AlwaysOnTop=true,
+        local tag=ui('BillboardGui',{Name='ValorPet',Adornee=anchor,AlwaysOnTop=true,MaxDistance=math.huge,
             Size=UDim2.fromOffset(180,26),Enabled=true,Active=false},group)
         local value=ui('TextLabel',{Name='Valor',Size=UDim2.fromScale(1,1),Text='',BackgroundTransparency=1,
             Font=Enum.Font.GothamBold,TextSize=14,TextColor3=Color3.fromRGB(255,255,255),
@@ -358,7 +349,7 @@ local function updateVisual(root,marker)
     local record=records[root]
     local data=record and record.data
     local show=enabled and data and data.confirmed and root:IsDescendantOf(workspace)
-        and not inBase(root) and distanceAllowed(root,data)
+        and not inBase(root)
     marker.box.Visible=show==true
     marker.highlight.Enabled=show==true
     marker.tag.Enabled=show==true
@@ -398,7 +389,7 @@ local function inspect(root,force,silent)
     end
     if record.baseline and not record.firstRead and data.confirmed then record.notified=true end
     record.firstRead=true
-    local qualifies=data.confirmed and not inBase(root) and distanceAllowed(root,data)
+    local qualifies=data.confirmed and not inBase(root)
     if qualifies then
         if not record.notified then
             if not silent and notificationsEnabled then notice(data)end
@@ -408,21 +399,272 @@ local function inspect(root,force,silent)
     else clear(root)end
 
 end
+-- Auto Egg navega com Humanoid:Move. O Auto Swing existente faz os golpes.
+local Paths=game:GetService('PathfindingService')
+local eggButton,eggStatus
+local EGG_STANDOFF=2.0
+local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
+local EGG_BIND='PetsAutoEggV5_'..tostring(me.UserId)
+local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
+local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
+    hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
+local DEAD_STATES={broken=true,breaking=true,destroyed=true,hatching=true,hatched=true,opening=true,opened=true,dead=true,exploding=true,exploded=true}
+local function eggLog(text)
+    if #eggRun.trace>=70 then table.remove(eggRun.trace,1)end
+    eggRun.trace[#eggRun.trace+1]=string.format('+%.2f %s',now,clean(text))
+end
+local function avatarBody()
+    local model=me.Character
+    local hum=model and model:FindFirstChildOfClass('Humanoid')
+    local root=model and model:FindFirstChild('HumanoidRootPart')
+    if hum and root and hum.Health>0 then return hum,root end
+end
+local function eggFolder()return workspace:FindFirstChild('Realegg')end
+local function eggInfo(root)
+    local folder=eggFolder()
+    if not folder or not root.Parent or not root:IsDescendantOf(folder)then return {done=true,reason='removido_local'}end
+    local cf,size=compact(root)
+    if not cf then return {done=true,reason='sem_corpo_local'}end
+    if not isEgg(root) and root:GetAttribute('IsEgg')~=true then return {done=true,reason='transformado_local'}end
+    local nodes=root:GetDescendants()
+    table.insert(nodes,1,root)
+    local health,rank,source,done,visible=nil,0,nil,nil,false
+    local signals={}
+    local function setHealth(value,priority,origin)
+        if type(value)=='number' and value==value and value~=math.huge and value~=-math.huge and priority>rank then
+            health,rank,source=value,priority,origin
+        end
+    end
+    for i,node in ipairs(nodes)do
+        if i>160 then break end
+        if node:IsA('BasePart') and node.Transparency<1 and node.LocalTransparencyModifier<1 then visible=true end
+        if node==root or node:IsA('BasePart') or node:IsA('Model')then
+            for key,value in pairs(node:GetAttributes())do
+                local k=normalize(key):gsub(' ','')
+                if node==root and #signals<16 and not k:find('owner',1,true)then signals[#signals+1]=key..'='..clean(value)end
+                if HEALTH[k]then
+                    setHealth(value,HEALTH[k]+(node==root and 10 or 0),'atributo '..key)
+                    if node~=root then signals[#signals+1]=key..'='..tostring(value)end
+                elseif FLAGS[k] and value==true then done=key
+                elseif (k=='state' or k=='status' or k=='phase') and type(value)=='string' then
+                    if DEAD_STATES[normalize(value)]then done=key..'='..value end
+                end
+            end
+        end
+        local k=normalize(node.Name):gsub(' ','')
+        if node:IsA('Humanoid')then setHealth(node.Health,6,'Humanoid.Health')
+        elseif (node:IsA('NumberValue') or node:IsA('IntValue'))and HEALTH[k]then
+            setHealth(node.Value,HEALTH[k]+5,'Value '..node.Name)
+        elseif node:IsA('BoolValue')and FLAGS[k]and node.Value==true then done='Value '..node.Name
+        elseif node:IsA('StringValue')and (k=='state' or k=='status' or k=='phase')then
+            if DEAD_STATES[normalize(node.Value)]then done='Value '..node.Name..'='..node.Value end
+        elseif (node:IsA('TextLabel') or node:IsA('TextButton'))and
+            (HEALTH[k]or k=='healthlabel' or k=='healthtext' or k=='hplabel')then
+            local digits=node.Text:gsub('<.->',''):match('(%-?[%d][%d%.,]*)')
+            if digits then setHealth(decimal(digits),1,'etiqueta '..node.Name)end
+        end
+    end
+    if health and health<=0 then done='vida_zero '..tostring(source)end
+    if not visible then done=done or 'corpo_invisivel_local'end
+    return {root=root,cf=cf,size=size,health=health,source=source,done=done~=nil,reason=done,
+        signals=signals,limited=#nodes>160}
+end
+local function eggGeometry(info,position)
+    local p=info.cf:PointToObjectSpace(position)
+    local hx,hz=info.size.X/2,info.size.Z/2
+    local x,z=math.clamp(p.X,-hx,hx),math.clamp(p.Z,-hz,hz)
+    local outside=Vector3.new(p.X-x,0,p.Z-z)
+    local gap=outside.Magnitude
+    local vertical=math.abs(p.Y)<=info.size.Y/2+6
+    local direction
+    if gap>.001 then direction=outside.Unit else direction=Vector3.new(0,0,p.Z>=0 and 1 or -1) z=direction.Z*hz end
+    local point=info.cf:PointToWorldSpace(Vector3.new(x,0,z)+direction*EGG_STANDOFF)
+    return gap<=EGG_STANDOFF+.5 and vertical,point
+end
+local function releaseEggRoute()
+    eggRun.token=eggRun.token+1
+    local r=eggRun.route
+    eggRun.route=nil
+    if not r then return end
+    if r.blocked then r.blocked:Disconnect()end
+    if r.walking and r.hum.Parent then r.hum:Move(Vector3.zero,false)end
+    if r.path and not r.pending then r.path:Destroy()end
+end
+local function setEggActive(value)
+    eggRun.active=value
+    releaseEggRoute()
+    eggRun.target=nil eggRun.info=nil eggRun.nextSearch=now
+    eggRun.state=value and 'Procurando ovo' or 'Desligado'
+    if eggButton then eggButton.Text=value and 'Auto Egg ON' or 'Auto Egg OFF'end
+    eggLog('AUTO_EGG '..tostring(value))
+end
+local function finishEgg(reason,cooldown)
+    local target=eggRun.target
+    if target then
+        eggLog('EGG_FIM '..target.Name..' motivo='..reason)
+        eggRun.skips[target]=now+(cooldown or 5)
+    end
+    releaseEggRoute()
+    eggRun.target=nil eggRun.info=nil eggRun.nextSearch=now eggRun.attempts=0
+end
+local function selectEgg(root)
+    local folder=eggFolder()
+    if not folder then eggRun.state='Aguardando Realegg' return end
+    local candidates={}
+    for _,obj in ipairs(folder:GetChildren())do
+        if (obj:IsA('Model')or obj:IsA('BasePart'))and isEgg(obj)
+            and (not eggRun.skips[obj]or eggRun.skips[obj]<=now)then
+            local cf=compact(obj)
+            if cf then candidates[#candidates+1]={root=obj,d=(cf.Position-root.Position).Magnitude}end
+        end
+    end
+    table.sort(candidates,function(a,b)return a.d<b.d end)
+    for _,candidate in ipairs(candidates)do
+        local info=eggInfo(candidate.root)
+        if not info.done then
+            eggRun.target,eggRun.info=candidate.root,info
+            eggRun.attempts=0 eggRun.state='Indo ao ovo'
+            eggLog('EGG_ALVO '..candidate.root.Name..' vida='..tostring(info.health)..' fonte='..tostring(info.source))
+            for _,signal in ipairs(info.signals)do eggLog('EGG_SINAL '..signal)end
+            if not info.health then eggLog('EGG_SEM_VIDA aguardando estado de quebra ou remocao local')end
+            return
+        end
+    end
+    eggRun.state='Sem ovo disponivel'
+end
+local function planEggPath(hum,root,info)
+    releaseEggRoute()
+    eggRun.attempts=(eggRun.attempts or 0)+1
+    local _,point=eggGeometry(info,root.Position)
+    local goal=Vector3.new(point.X,info.cf.Position.Y-info.size.Y/2+1,point.Z)
+    pcall(function()
+        local params=RaycastParams.new()
+        params.FilterType=Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances={me.Character,info.root,effects}
+        local origin=Vector3.new(point.X,info.cf.Position.Y+info.size.Y/2+12,point.Z)
+        local hit=workspace:Raycast(origin,Vector3.new(0,-180,0),params)
+        if hit then goal=hit.Position+Vector3.new(0,1,0)end
+    end)
+    local r={hum=hum,root=root,target=eggRun.target,pending=true,started=now,best=math.huge,stalled=0,index=2}
+    local token=eggRun.token
+    eggRun.route=r eggRun.state='Calculando rota'
+    task.defer(function()
+        local ok,points=pcall(function()
+            r.path=Paths:CreatePath({AgentRadius=2,AgentHeight=5,WaypointSpacing=4,
+                AgentCanJump=hum:GetStateEnabled(Enum.HumanoidStateType.Jumping)})
+            r.path:ComputeAsync(root.Position,goal)
+            if r.path.Status==Enum.PathStatus.Success then return r.path:GetWaypoints()end
+        end)
+        r.pending=false
+        if not alive or not eggRun.active or eggRun.route~=r or token~=eggRun.token then
+            if r.path then r.path:Destroy()end
+            return
+        end
+        if not ok or not points or #points<2 then r.failed='sem_rota' return end
+        r.points=points
+        r.blocked=r.path.Blocked:Connect(function(index)
+            if eggRun.route==r and index>=r.index then r.failed='obstaculo' end
+        end)
+        eggRun.state='Indo ao ovo'
+    end)
+end
+local function tickEgg()
+    if not eggRun.active then return end
+    local hum,root=avatarBody()
+    if not hum then
+        releaseEggRoute()eggRun.target=nil eggRun.state='Aguardando personagem' return
+    end
+    if hum.Sit or hum.PlatformStand or root.Anchored or hum.WalkSpeed<=0 then
+        releaseEggRoute()eggRun.state='Movimento indisponivel' return
+    end
+    if eggRun.route and eggRun.route.hum~=hum then releaseEggRoute()eggRun.target=nil end
+    if not eggRun.target and now>=eggRun.nextSearch then
+        eggRun.nextSearch=now+.6
+        selectEgg(root)
+    end
+    if not eggRun.target then return end
+    local info=eggInfo(eggRun.target)
+    if info.done then
+        finishEgg(info.reason)
+        selectEgg(root)
+        if not eggRun.target then return end
+        info=eggRun.info
+    end
+    if info.health~=eggRun.lastHealth then
+        eggRun.lastHealth=info.health
+        eggLog('EGG_VIDA '..eggRun.target.Name..'='..tostring(info.health))
+    end
+    eggRun.info=info
+    if eggGeometry(info,root.Position)then
+        releaseEggRoute()
+        eggRun.state=info.health and 'Aguardando Auto Swing' or 'Aguardando quebra'
+        return
+    end
+    local route=eggRun.route
+    if route and route.pending then
+        if now-route.started>8 then finishEgg('calculo_expirou',10)end
+        return
+    end
+    if route and route.failed then
+        local reason=route.failed
+        releaseEggRoute()
+        if (eggRun.attempts or 0)>=2 then finishEgg(reason,10)return end
+    end
+    if not eggRun.route then
+        if hum.FloorMaterial==Enum.Material.Air then eggRun.state='Aguardando o chao' return end
+        planEggPath(hum,root,info)
+    end
+end
+local function moveEgg(dt)
+    local r=eggRun.route
+    if not alive or not eggRun.active or not r or r.pending or r.failed or not r.points then return end
+    local hum,root=avatarBody()
+    if hum~=r.hum or root~=r.root then return end
+    if not eggRun.target or not eggRun.target:IsDescendantOf(workspace)then return end
+    if hum.Sit or hum.PlatformStand or root.Anchored or hum.WalkSpeed<=0 then return end
+    local point=r.points[r.index]
+    if not point then r.failed='fim_rota' return end
+    local delta=point.Position-root.Position
+    local flat=Vector3.new(delta.X,0,delta.Z)
+    local grounded=hum.FloorMaterial~=Enum.Material.Air
+    while r.index<#r.points and grounded and flat.Magnitude<=1.1 and math.abs(delta.Y)<=4.5 do
+        r.index=r.index+1 r.best=math.huge r.stalled=0
+        point=r.points[r.index]delta=point.Position-root.Position
+        flat=Vector3.new(delta.X,0,delta.Z)
+    end
+    if point.Action==Enum.PathWaypointAction.Custom then r.failed='acao_manual' return end
+    if flat.Magnitude<r.best-.15 then r.best=flat.Magnitude r.stalled=0
+    else r.stalled=r.stalled+dt if r.stalled>2.5 then r.failed='sem_progresso' return end end
+    if grounded and point.Action==Enum.PathWaypointAction.Jump and r.jumped~=r.index then
+        r.jumped=r.index hum.Jump=true
+    end
+    r.walking=true
+    hum:Move(flat.Magnitude>.05 and flat.Unit or Vector3.zero,false)
+end
+Run:BindToRenderStep(EGG_BIND,Enum.RenderPriority.Input.Value+1,function(dt)
+    if not alive or not eggRun.active then return end
+    local ok=safe(moveEgg,dt)
+    if not ok then setEggActive(false)eggRun.state='Erro de movimento'end
+end)
+
 local function report()
     recording=false
     local result={'PETS POR VALOR '..VERSION..' | BUILD='..BUILD..' | PlaceId='..game.PlaceId,
         'Candidatos='..#roots..' erros='..errors..' avisos='..noticeCount..' leituras_antigas_descartadas='..omitted,
         'Minimo='..rateText(minimum)..' raridade='..(infernalOnly and 'Infernal' or 'Todas')
-            ..' nomes='..(namesOnly and '3 iniciais' or 'Todos')..' bases=excluidas raio_ignorado='..IGNORE_RADIUS,
+            ..' nomes='..(namesOnly and '3 iniciais' or 'Todos')..' bases=excluidas distancia=sem_limite',
         'Valor lido do CashPerSecond dentro do AnimalOverhead. SelfDestructTimer nao e dinheiro.',
         '-- ULTIMA LEITURA PERTO / INTERACAO --'}
     for _,line in ipairs(nearSnapshot)do result[#result+1]=line end
+    result[#result+1]='-- AUTO EGG --'
+    result[#result+1]='Ativo='..tostring(eggRun.active)..' estado='..eggRun.state
+    for _,line in ipairs(eggRun.trace)do result[#result+1]=line end
     result[#result+1]='-- EVENTOS RECENTES --'
     for _,line in ipairs(lines)do result[#result+1]=line end
     return table.concat(result,"\n")
 end
 local panel=ui("Frame",{Name="Painel",AnchorPoint=Vector2.new(0.5,1),Position=UDim2.new(0.5,0,1,-104),
-    Size=UDim2.fromOffset(312,224),BackgroundColor3=Color3.fromRGB(18,21,30),BorderSizePixel=0},gui)
+    Size=UDim2.fromOffset(312,264),BackgroundColor3=Color3.fromRGB(18,21,30),BorderSizePixel=0},gui)
 ui("UICorner",{CornerRadius=UDim.new(0,12)},panel)
 local title=ui("TextLabel",{Text="Pets por Valor · "..VERSION,Position=UDim2.fromOffset(12,6),Size=UDim2.fromOffset(240,28),
     BackgroundTransparency=1,TextColor3=Color3.fromRGB(240,244,255),Font=Enum.Font.GothamBold,TextSize=16,
@@ -449,10 +691,14 @@ local namesButton=button('Nomes Todos',12,125,140)
 local noticesButton=button('Avisos ON',160,125,140)
 local nearButton=button('Ler perto',12,166,88)
 local miniButton=button('Ocultar',108,166,92)
-status=ui('TextLabel',{Text='Mínimo 10T/s · Todos',Position=UDim2.fromOffset(12,204),Size=UDim2.fromOffset(288,16),
+status=ui('TextLabel',{Text='Mínimo 10T/s · Todos',Position=UDim2.fromOffset(12,244),Size=UDim2.fromOffset(288,16),
     BackgroundTransparency=1,TextColor3=Color3.fromRGB(174,190,218),Font=Enum.Font.Gotham,TextSize=11},panel)
 local mini=button('Pets',12,130,60,gui)
 mini.Visible=false
+eggButton=button('Auto Egg OFF',12,205,128)
+eggStatus=ui('TextLabel',{Text='Desligado',Position=UDim2.fromOffset(148,205),Size=UDim2.fromOffset(152,32),
+    BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
+connect(eggButton.Activated,function()setEggActive(not eggRun.active)end)
 local function refreshFilters()
     for _,root in ipairs(roots)do inspect(root,false,true)end
 end
@@ -528,6 +774,12 @@ local function readNear()
             nearSnapshot[#nearSnapshot+1]='NOME '..data.name..' | VALOR '..rateText(data.income)..' | RARIDADE '..data.rarityText
             for _,line in ipairs(data.sources)do nearSnapshot[#nearSnapshot+1]=line end
         end
+        local folder=eggFolder()
+        if folder and item.root:IsDescendantOf(folder)then
+            local info=eggInfo(item.root)
+            nearSnapshot[#nearSnapshot+1]='OVO vida='..tostring(info.health)..' fonte='..tostring(info.source)..' fim='..tostring(info.reason)
+            for _,signal in ipairs(info.signals or {})do nearSnapshot[#nearSnapshot+1]='OVO_ATR '..signal end
+        end
         local node=item.root.Parent
         for _=1,3 do
             if not node or node==workspace then break end
@@ -582,6 +834,8 @@ end)
 connect(UIS.InputEnded,function(input)if drag and input==drag.input then drag=nil end end)
 local function close()
     if not alive then return end
+    setEggActive(false)
+    Run:UnbindFromRenderStep(EGG_BIND)
     alive=false
     for _,c in ipairs(links)do c:Disconnect()end
     for root in pairs(markers)do clear(root)end
@@ -600,7 +854,17 @@ connect(Run.Heartbeat,function(dt)
     capture.Text=recording and ("Parar "..math.max(0,math.ceil(expires-now))) or "Gravar 45 s"
     if elapsed<0.1 then return end
     elapsed=0
+    if eggRun.active then
+        local ok=safe(tickEgg)
+        if not ok then setEggActive(false)eggRun.state='Erro, veja Relatorio'eggLog('ERRO_AUTO_EGG')end
+    end
+    eggStatus.Text=eggRun.state
     local processed=0
+    for root in pairs(dirty)do
+        dirty[root]=nil
+        if records[root] and root:IsDescendantOf(workspace)then inspect(root)processed=processed+1 end
+        if processed>=20 then break end
+    end
     for _=1,#roots do
         if #roots==0 then break end
         if cursor>#roots then cursor=1 end
@@ -617,7 +881,7 @@ connect(Run.Heartbeat,function(dt)
     end
     shownCount=0
     for _ in pairs(markers)do shownCount=shownCount+1 end
-    status.Text=shownCount.." marcados · mínimo "..rateText(minimum).." · >"..IGNORE_RADIUS.." studs"
+    status.Text=shownCount.." marcados · mínimo "..rateText(minimum).." · "..errors.." erros"
 end)
 connect(Run.RenderStepped,function()
     for root,marker in pairs(markers)do
