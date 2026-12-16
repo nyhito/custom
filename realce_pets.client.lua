@@ -1,9 +1,9 @@
--- V15 | PETS POR VALOR | BUILD V15-20261216-A
--- Pets por Valor v15 | Auto Egg Galaxy com preparação, Ir ao Pet, ESP, avisos e clique ×2.
+-- V16 | PETS POR VALOR | BUILD V16-20261216-A
+-- Pets por Valor v16 | Auto Swing Tool, limite Galaxy A/B e coleta Ride com confirmação local.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V15"
-local BUILD = "V15-20261216-A"
+local VERSION = "V16"
+local BUILD = "V16-20261216-A"
 print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
 local request = ...
 local Players = game:GetService("Players")
@@ -12,8 +12,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV15"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14',ID})do
+local ID = "PetsPorValorV16"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -46,7 +46,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local badge = ui("TextLabel",{
-    Name="VersaoV15",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
+    Name="VersaoV16",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
     Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
     BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
     Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
@@ -55,7 +55,7 @@ local badge = ui("TextLabel",{
 },gui)
 task.delay(6,function()if badge.Parent then badge:Destroy()end end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV15_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV16_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -402,11 +402,11 @@ local function inspect(root,force,silent)
 end
 -- Auto Egg navega com Humanoid:Move. O Auto Swing existente faz os golpes.
 local Paths=game:GetService('PathfindingService')
-local eggButton,eggStatus,petRun,minePrep
+local eggButton,eggStatus,petRun,minePrep,galaxyFence,petPickup
 local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
-local EGG_BIND='PetsAutoEggV15_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV16_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -568,11 +568,12 @@ local function driveEgg(hum,root,point,cornerSpeed,dt)
     local velocity=root.AssemblyLinearVelocity
     local forward=math.max(0,planar(velocity):Dot(heading))
     local speed=math.min(desired,forward+math.max(40,topSpeed*5)*dt)
-    local ratio=topSpeed>0 and speed/topSpeed or 0
-    hum:Move(heading*ratio,false)
+    local motion=heading*speed
+    if galaxyFence and galaxyFence.enforced()then motion=galaxyFence.limit(root.Position,motion,dt)end
+    hum:Move(topSpeed>0 and motion*(1/topSpeed)or Vector3.zero,false)
     if hum.FloorMaterial~=Enum.Material.Air then
         -- Corrige o deslizamento lateral, sem reposicionar ou ancorar o corpo.
-        root.AssemblyLinearVelocity=Vector3.new(heading.X*speed,velocity.Y,heading.Z*speed)
+        root.AssemblyLinearVelocity=Vector3.new(motion.X,velocity.Y,motion.Z)
     end
     faceEgg(hum,root,point)
 end
@@ -645,7 +646,7 @@ local function selectEgg(root)
         if (obj:IsA('Model')or obj:IsA('BasePart'))and isEgg(obj)and galaxyEgg(obj)
             and (not eggRun.skips[obj]or eggRun.skips[obj]<=now)then
             local cf=compact(obj)
-            if cf then candidates[#candidates+1]={root=obj,d=(cf.Position-root.Position).Magnitude}end
+            if cf and galaxyFence.ready and galaxyFence.allowed(cf.Position)then candidates[#candidates+1]={root=obj,d=(cf.Position-root.Position).Magnitude}end
         end
     end
     table.sort(candidates,function(a,b)return a.d<b.d end)
@@ -668,6 +669,7 @@ local function planEggPath(hum,root,info)
     brakeEgg(hum,root)
     eggRun.attempts=(eggRun.attempts or 0)+1
     local _,point=eggGeometry(info,root.Position)
+    if not galaxyFence.allowed(point)then finishEgg('aproximacao_fora_Galaxy',15)return end
     local goal=Vector3.new(point.X,info.cf.Position.Y-info.size.Y/2+1,point.Z)
     pcall(function()
         local params=RaycastParams.new()
@@ -694,6 +696,7 @@ local function planEggPath(hum,root,info)
         end
         if not ok or not points or #points<2 then r.failed='sem_rota' return end
         if planar(root.Position-r.origin).Magnitude>4 then r.failed='origem_mudou' return end
+        for i=2,#points do if not galaxyFence.allowed(points[i].Position)then r.failed='rota_sai_Galaxy'return end end
         r.points=points
         r.blocked=r.path.Blocked:Connect(function(index)
             if eggRun.route==r and index>=r.index then r.failed='obstaculo' end
@@ -715,6 +718,12 @@ local function tickEgg()
     end
     if eggRun.route and eggRun.route.hum~=hum then
         releaseEggPark()restoreEggFacing()disconnectEggWatch()releaseEggRoute()eggRun.target=nil
+    end
+    if not galaxyFence.ready then
+        releaseEggPark()releaseEggRoute()restoreEggFacing()eggRun.state='Marque o limite em Limite'return
+    end
+    if not galaxyFence.allowed(root.Position)then
+        releaseEggPark()releaseEggRoute()eggRun.state='Voltando para Galaxy'return
     end
     if minePrep and not minePrep.ready then eggRun.state=minePrep.state return end
     if not eggRun.target and now>=eggRun.nextSearch then
@@ -758,6 +767,11 @@ local function moveEgg(dt)
     if not alive or not eggRun.active then return end
     local hum,root=avatarBody()
     if not hum then return end
+    if not galaxyFence.ready then brakeEgg(hum,root)return end
+    local recovery=galaxyFence.recovery(root.Position)
+    if recovery and not hum.Sit and not hum.PlatformStand and not root.Anchored then
+        releaseEggPark()driveEgg(hum,root,recovery,0,dt)eggRun.state='Voltando para Galaxy'return
+    end
     if minePrep and not minePrep.ready then brakeEgg(hum,root)return end
     if not eggRun.target or not eggRun.target:IsDescendantOf(workspace)then
         brakeEgg(hum,root)restoreEggFacing()return
@@ -820,7 +834,232 @@ Run:BindToRenderStep(EGG_BIND,Enum.RenderPriority.Character.Value+1,function(dt)
         local ok=safe(moveEgg,dt)
         if not ok then setEggActive(false)eggRun.state='Erro de movimento'end
     end
+    if galaxyFence and galaxyFence.enforced()then
+        local ok=safe(galaxyFence.guard,dt)
+        if not ok then setEggActive(false)eggRun.state='Erro no limite'end
+    end
 end)
+
+-- Linha horizontal A/B e o semiplano do ponto Dentro. Limita farm e aproximação ao pet.
+galaxyFence={ready=false,margin=4}
+do
+    local keys={'CMGalaxyLimitA','CMGalaxyLimitB','CMGalaxyLimitInside'}
+    local function vector(v)
+        return v~=nil and type(typeof)=='function'and typeof(v)=='Vector3'
+            and v.X==v.X and v.Y==v.Y and v.Z==v.Z
+            and math.abs(v.X)<1e7 and math.abs(v.Y)<1e7 and math.abs(v.Z)<1e7
+    end
+    local function fmt(v)return v and string.format('Vector3.new(%.3f, %.3f, %.3f)',v.X,v.Y,v.Z)or 'nao marcado'end
+    function galaxyFence.distance(position)
+        return galaxyFence.ready and planar(position-galaxyFence.a):Dot(galaxyFence.normal)or -math.huge
+    end
+    function galaxyFence.allowed(position)return galaxyFence.ready and galaxyFence.distance(position)>=galaxyFence.margin-.01 end
+    function galaxyFence.enforced()return galaxyFence.ready and(eggRun.active or(petRun and petRun.active))end
+    function galaxyFence.limit(position,motion,dt)
+        if not galaxyFence.enforced()then return motion end
+        local normal=galaxyFence.normal
+        local outward=motion:Dot(normal)
+        if outward>=0 then return motion end
+        local allowance=math.max(0,galaxyFence.distance(position)-galaxyFence.margin)/math.max(dt*1.5,.035)
+        return motion+normal*(math.max(outward,-allowance)-outward)
+    end
+    function galaxyFence.guard(dt)
+        if not galaxyFence.enforced()then return end
+        local hum,root=avatarBody()
+        if not hum or root.Anchored or hum.Sit or hum.PlatformStand then return end
+        local velocity=root.AssemblyLinearVelocity
+        local safe=galaxyFence.limit(root.Position,planar(velocity),dt)
+        root.AssemblyLinearVelocity=Vector3.new(safe.X,velocity.Y,safe.Z)
+    end
+    function galaxyFence.recovery(position)
+        if not galaxyFence.ready or galaxyFence.distance(position)>=galaxyFence.margin-.01 then return end
+        return position+galaxyFence.normal*(galaxyFence.margin+6-galaxyFence.distance(position))
+    end
+    function galaxyFence.draw()
+        if galaxyFence.visual then galaxyFence.visual:Destroy()galaxyFence.visual=nil end
+        if not galaxyFence.ready then return end
+        local folder=ui('Folder',{Name='LimiteGalaxy'},effects)galaxyFence.visual=folder
+        local a,b=galaxyFence.a,galaxyFence.b
+        local mid=(a+b)*.5
+        local y=mid.Y-2.8
+        pcall(function()
+            local params=RaycastParams.new()params.FilterType=Enum.RaycastFilterType.Exclude
+            local ignored={effects}if me.Character then ignored[#ignored+1]=me.Character end
+            params.FilterDescendantsInstances=ignored
+            local hit=workspace:Raycast(mid+Vector3.new(0,15,0),Vector3.new(0,-100,0),params)
+            if hit then y=hit.Position.Y+.12 end
+        end)
+        local direction=planar(b-a)
+        local center=Vector3.new(mid.X,y,mid.Z)
+        ui('Part',{Name='Linha',Anchored=true,CanCollide=false,CanTouch=false,CanQuery=false,
+            Material=Enum.Material.Neon,Color=Color3.fromRGB(255,40,50),Transparency=.15,
+            Size=Vector3.new(.22,.15,math.min(2048,direction.Magnitude)),
+            CFrame=CFrame.lookAt(center,center+direction.Unit)},folder)
+    end
+    function galaxyFence.configure(a,b,inside,save)
+        if not vector(a)or not vector(b)or not vector(inside)then return false,'Marque A, B e Dentro'end
+        local along=planar(b-a)
+        if along.Magnitude<5 then return false,'A e B precisam ficar a pelo menos 5 studs'end
+        local normal=Vector3.new(-along.Z,0,along.X).Unit
+        local side=planar(inside-a):Dot(normal)
+        if math.abs(side)<2 then return false,'Marque Dentro a mais de 2 studs da linha'end
+        if side<0 then normal=normal*-1 end
+        galaxyFence.a,galaxyFence.b,galaxyFence.inside=a,b,inside
+        galaxyFence.normal=normal galaxyFence.ready=true
+        if save then playerGui:SetAttribute(keys[1],a)playerGui:SetAttribute(keys[2],b)playerGui:SetAttribute(keys[3],inside)end
+        galaxyFence.draw()
+        return true,'Limite aplicado · margem de 4 studs'
+    end
+    function galaxyFence.clear()
+        galaxyFence.ready=false galaxyFence.a=nil galaxyFence.b=nil galaxyFence.inside=nil
+        for _,key in ipairs(keys)do playerGui:SetAttribute(key,nil)end
+        galaxyFence.draw()
+    end
+    function galaxyFence.report()
+        local _,root=avatarBody()
+        local distance=root and galaxyFence.ready and string.format('%.3f',galaxyFence.distance(root.Position))or 'NA'
+        return {'-- GALAXY | LIMITE V1 --','Marcado='..tostring(galaxyFence.ready)..' margem='..galaxyFence.margin,
+            'Distancia_assinada='..distance..' personagem='..fmt(root and root.Position),
+            'A='..fmt(galaxyFence.a),'B='..fmt(galaxyFence.b),'Dentro='..fmt(galaxyFence.inside),
+            'O lado de Dentro e Galaxy. Auto Egg aguarda este limite antes de andar.',
+            'A linha e infinita em X/Z; o trecho vermelho representa A/B. Guardado neste cliente.'}
+    end
+    galaxyFence.configure(playerGui:GetAttribute(keys[1]),playerGui:GetAttribute(keys[2]),playerGui:GetAttribute(keys[3]),false)
+end
+
+-- Interação normal: alcance/visada, HoldDuration original e confirmação local de posse.
+petPickup={state='Aguardando',attempts=0,triggered=0}
+do
+    local function tools()
+        local set={}
+        for _,parent in pairs({me.Character,me:FindFirstChildOfClass('Backpack')})do
+            for _,tool in ipairs(parent:GetChildren())do if tool:IsA('Tool')then set[tool]=true end end
+        end
+        return set
+    end
+    local function release(s)
+        if not s or not s.held then return end s.held=false
+        local ok,err=pcall(function()s.prompt:InputHoldEnd()end)
+        if not ok then log('COLETA_HOLD_END '..clean(err))end
+    end
+    function petPickup.reset(reason)
+        release(petPickup.pending)petPickup.pending=nil
+        if reason then petPickup.state=reason end
+    end
+    local function anchor(prompt)
+        local p=prompt and prompt.Parent
+        if not p then return end
+        if p:IsA('Attachment')then
+            local ok,pos=pcall(function()return p.WorldPosition end)
+            if ok and pos then return pos end
+        end
+        if p:IsA('BasePart')then return p.Position end
+        local part=p:FindFirstAncestorWhichIsA('BasePart')
+        return part and part.Position
+    end
+    local function visible(s,root,position)
+        if not s.prompt.RequiresLineOfSight then return true end
+        local camera=workspace.CurrentCamera
+        local origin=camera and camera.CFrame and camera.CFrame.Position or root.Position
+        if (position-origin).Magnitude<.05 then return true end
+        local params=RaycastParams.new()params.FilterType=Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances={me.Character,effects}
+        local hit=workspace:Raycast(origin,position-origin,params)
+        return not hit or(hit.Instance and(hit.Instance==s.target or hit.Instance:IsDescendantOf(s.target)))
+    end
+    function petPickup.attached(target,hum)
+        local character=me.Character
+        if not character then return false end
+        if target:IsDescendantOf(character)then return true end
+        local seat=hum and hum.SeatPart
+        if seat and seat:IsDescendantOf(target)then return true end
+        for _,scope in ipairs({character,target})do
+            for i,joint in ipairs(scope:GetDescendants())do
+                if i>300 then break end
+                if joint:IsA('WeldConstraint')or joint:IsA('JointInstance')then
+                    local a,b=joint.Part0,joint.Part1
+                    if a and b and((a:IsDescendantOf(character)and b:IsDescendantOf(target))
+                        or(b:IsDescendantOf(character)and a:IsDescendantOf(target)))then return true end
+                end
+            end
+        end
+        return false
+    end
+    local function receipt(s,hum)
+        local character=me.Character
+        if character and s.target:IsDescendantOf(character)then return 'Modelo no personagem'end
+        local seat=hum.SeatPart
+        if seat and seat:IsDescendantOf(s.target)then return 'Montado no pet'end
+        if petPickup.attached(s.target,hum)then return 'Pet ligado ao personagem'end
+        local bag=me:FindFirstChildOfClass('Backpack')
+        if bag and s.target:IsDescendantOf(bag)then return 'Modelo na mochila'end
+        for tool in pairs(tools())do
+            local name=normalize(tool.Name)
+            if not s.before[tool]and(name==s.name or name==s.rootName)then return 'Nova Tool: '..tool.Name end
+        end
+    end
+    function petPickup.start(data)
+        if petPickup.pending then return end
+        local prompt=data and data.prompt
+        if not prompt or not prompt:IsA('ProximityPrompt')then petPickup.state='Aguardando AnimalPickup'return end
+        local duration=math.max(0,prompt.HoldDuration)
+        petPickup.pending={target=petRun.target,prompt=prompt,before=tools(),name=normalize(data.name),
+            rootName=normalize(petRun.target.Name),duration=duration,next=now,expires=now+math.max(10,duration*3+8),attempts=0}
+        petPickup.receipt=nil petPickup.state='Preparando interação'petPickup.targetName=data.name petPickup.duration=duration
+    end
+    function petPickup.poll(hum,root,allowStart)
+        local s=petPickup.pending if not s then return end
+        local owned=receipt(s,hum)
+        if owned then
+            release(s)petPickup.receipt=owned petPickup.state='Coleta confirmada no cliente'
+            petPickup.pending=nil return 'confirmed',owned
+        end
+        if now>s.expires then release(s)petPickup.state='Coleta sem confirmação'return 'failed',petPickup.state end
+        if s.held and now+1e-6>=s.ends then release(s)s.next=now+1.5 end
+        local world=workspace:FindFirstChild('WorldAnimals')
+        if not world or not s.target:IsDescendantOf(world)then
+            release(s)
+            if s.attempts==0 or now>(s.ends or now)+2.5 then
+                petPickup.state='Pet saiu do mapa sem confirmar posse'return 'failed',petPickup.state
+            end
+            petPickup.state='Aguardando confirmação de posse'return 'waiting'
+        end
+        if allowStart==false then release(s)petPickup.state='Voltando para Galaxy'return 'waiting'end
+        local position=anchor(s.prompt)
+        if not position or not s.prompt:IsDescendantOf(s.target)then
+            release(s)petPickup.state='Aguardando interação do pet'return 'waiting'
+        end
+        local distance=(root.Position-position).Magnitude
+        petPickup.distance=distance
+        if distance>math.max(0,s.prompt.MaxActivationDistance-.1)then
+            release(s)petPickup.state='Aproximando do alcance do Ride'return 'approach'
+        end
+        if not visible(s,root,position)then release(s)petPickup.state='Ride bloqueado por obstáculo'return 'waiting'end
+        if s.held then petPickup.state='Segurando Ride'return 'holding'end
+        if s.triggered then
+            if now>(s.ends or now)+3 then petPickup.state='Ride acionado, posse sem confirmação'return 'failed',petPickup.state end
+            petPickup.state='Ride acionado · aguardando posse'return 'waiting'
+        end
+        if now<s.next then petPickup.state='Aguardando coleta'return 'waiting'end
+        if not s.prompt.Enabled then petPickup.state='Aguardando Ride habilitado'return 'waiting'end
+        if s.attempts>=3 then petPickup.state='Ride sem confirmação de coleta'return 'failed',petPickup.state end
+        s.attempts=s.attempts+1 petPickup.attempts=petPickup.attempts+1
+        s.held=true s.ends=now+s.duration+.08
+        local ok,err=pcall(function()s.prompt:InputHoldBegin()end)
+        if not ok then release(s)petPickup.state='Interação recusada: '..clean(err)return 'failed',petPickup.state end
+        petPickup.state='Segurando Ride'return 'holding'
+    end
+    connect(Prompts.PromptTriggered,function(prompt,player)
+        local s=petPickup.pending
+        if s and prompt==s.prompt and(player==me or player==nil)then s.triggered=true petPickup.triggered=petPickup.triggered+1 end
+    end)
+    function petPickup.report()
+        return {'-- COLETA | RIDE --','Estado='..petPickup.state..' alvo='..tostring(petPickup.targetName),
+            'HoldDuration='..tostring(petPickup.duration)..' distancia='..tostring(petPickup.distance),
+            'Tentativas='..petPickup.attempts..' Triggered_observados='..petPickup.triggered..' posse='..tostring(petPickup.receipt),
+            'Espera HoldDuration nativo. Nao muda Enabled, alcance ou visada. Triggered sozinho nao confirma posse.'}
+    end
+end
 
 -- Etapa 1: pausa o Auto Egg, anda até o pet qualificado e para sem ancorar.
 petRun={enabled=false,active=false,token=0,nextSearch=0,attempts=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
@@ -838,6 +1077,7 @@ do
         if route.path and not route.pending then route.path:Destroy()end
     end
     local function stop(reason,skip)
+        if petPickup then petPickup.reset(reason)end
         local wasActive=petRun.active
         if skip and petRun.target then petRun.skips[petRun.target]=now+15 end
         releaseRoute()
@@ -851,7 +1091,7 @@ do
         trace(reason)
     end
     function petRun.setEnabled(value)
-        petRun.enabled=value
+        petRun.enabled=value petRun.carrying=false petRun.collectedName=nil
         stop(value and 'Aguardando pet' or 'Desligado')
         petRun.nextSearch=now
         if petRun.button then petRun.button.Text=value and 'Ir ao Pet ON'or 'Ir ao Pet OFF'end
@@ -867,7 +1107,7 @@ do
         for _,root in ipairs(folder:GetChildren())do
             if (root:IsA('Model')or root:IsA('BasePart'))and(not petRun.skips[root]or petRun.skips[root]<=now)then
                 local ok,info=safe(read,root)
-                if ok and info.confirmed and(not data or info.income>data.income)then best,data=root,info end
+                if ok and info.confirmed and galaxyFence.allowed(info.cf.Position)and not petPickup.attached(root,avatarBody())and(not data or info.income>data.income)then best,data=root,info end
             end
         end
         if not best then petRun.state='Aguardando pet ≥ '..rateText(minimum)return end
@@ -884,6 +1124,7 @@ local function planPetPath(hum,root,info)
     brakeEgg(hum,root)
     petRun.attempts=(petRun.attempts or 0)+1
     local _,point=eggGeometry(info,root.Position)
+    if not galaxyFence.allowed(point)then stop('Aproximação do pet fora da Galaxy',true)return end
     local goal=Vector3.new(point.X,info.cf.Position.Y-info.size.Y/2+1,point.Z)
     pcall(function()
         local params=RaycastParams.new()
@@ -910,6 +1151,7 @@ local function planPetPath(hum,root,info)
         end
         if not ok or not points or #points<2 then r.failed='sem_rota' return end
         if planar(root.Position-r.origin).Magnitude>4 then r.failed='origem_mudou' return end
+        for i=2,#points do if not galaxyFence.allowed(points[i].Position)then r.failed='rota_sai_Galaxy'return end end
         r.points=points
         r.blocked=r.path.Blocked:Connect(function(index)
             if petRun.route==r and index>=r.index then r.failed='obstaculo' end
@@ -920,15 +1162,33 @@ end
 
     function petRun.tick()
         if not petRun.enabled then return end
+        if petRun.carrying then petRun.state='Pet coletado · aguardando próxima etapa'return end
+        if not galaxyFence.ready then petRun.state='Marque o limite em Limite'return end
         local hum,root=avatarBody()
         if not hum then
             if petRun.active then stop('Aguardando personagem')else petRun.state='Aguardando personagem'end
             return
         end
         if not petRun.active then
+            if not galaxyFence.allowed(root.Position)then petRun.state='Volte para Galaxy ou ligue Auto Egg'return end
             if now>=petRun.nextSearch then petRun.nextSearch=now+.15 choose()end
             return
         end
+        if petPickup.pending then
+            local result,message=petPickup.poll(hum,root,galaxyFence.allowed(root.Position))
+            if result=='confirmed'then
+                local name=petRun.name
+                stop('Pet coletado · '..message)
+                petRun.carrying=true petRun.collectedName=name
+                trace('COLETA_CONFIRMADA '..tostring(name)..' '..message)return
+            elseif result=='failed'then
+                stop(message,true)petRun.enabled=false
+                if petRun.button then petRun.button.Text='Ir ao Pet OFF'end
+                return
+            elseif result=='approach'then petRun.arrived=false
+            elseif not worldPet(petRun.target)then petRun.state=petPickup.state return end
+        end
+        if not galaxyFence.allowed(root.Position)then releaseRoute()petRun.state='Voltando para Galaxy'return end
         if now<(petRun.checkAt or 0)then return end
         petRun.checkAt=now+.10
         if not worldPet(petRun.target)then stop('Pet saiu do mapa')return end
@@ -940,7 +1200,12 @@ end
             releaseRoute()restoreEggFacing()petRun.state='Movimento indisponível'return
         end
         if petRun.route and(petRun.route.hum~=hum or petRun.route.root~=root)then releaseRoute()restoreEggFacing()end
-        if petRun.arrived then return end
+        if petRun.arrived then
+            petPickup.start(data)
+            if petPickup.pending then petPickup.poll(hum,root)petRun.state=petPickup.state
+            else petRun.state='Chegou ao pet · aguardando Ride'end
+            return
+        end
         local route=petRun.route
         if route and route.pending then
             if now-route.started>8 then stop('Cálculo de rota expirou',true)end
@@ -960,6 +1225,10 @@ end
         if not alive or not petRun.active then return end
         local hum,root=avatarBody()
         if not hum then return end
+        local recovery=galaxyFence.recovery(root.Position)
+        if recovery and not hum.Sit and not hum.PlatformStand and not root.Anchored then
+            driveEgg(hum,root,recovery,0,dt)petRun.state='Voltando para Galaxy'return
+        end
         if not worldPet(petRun.target)then brakeEgg(hum,root)return end
         if hum.Sit or hum.PlatformStand or root.Anchored or hum.WalkSpeed<=0 then return end
         local info=petRun.info
@@ -971,7 +1240,7 @@ end
             if not petRun.arrived then trace('CHEGOU '..path(petRun.target))end
             petRun.arrived=true releaseRoute()
             brakeEgg(hum,root)faceEgg(hum,root,info.cf.Position)
-            petRun.state='Chegou ao pet · parado'
+            petRun.state=petPickup.pending and petPickup.state or 'Chegou ao pet · aguardando Ride'
             return
         end
         petRun.arrived=false
@@ -1018,11 +1287,11 @@ end
     driveEgg(hum,root,point.Position,cornerSpeed,dt)
 end
     function petRun.report()
-        local out={'-- IR AO PET | ETAPA 1 --',
+        local out={'-- IR AO PET | COLETA --',
             'Ativo='..tostring(petRun.enabled)..' andando='..tostring(petRun.active)..' estado='..petRun.state,
-            'Alvo='..(petRun.target and path(petRun.target)or 'nenhum')..' valor='..rateText(petRun.active and petRun.income or nil),
-            'Maior valor entre os pets locais de WorldAnimals que atendem aos filtros. Bases excluidas.',
-            'Freio horizontal sem Anchored; preserva gravidade. Nao coleta nem entrega.'}
+            'Alvo='..(petRun.target and path(petRun.target)or 'nenhum')..' valor='..rateText((petRun.active or petRun.carrying)and petRun.income or nil),
+            'Maior valor entre os pets de WorldAnimals no lado Galaxy e dentro dos filtros. Bases excluidas.',
+            'Freio horizontal sem Anchored. Coleta confirmada='..tostring(petRun.carrying)..' pet='..tostring(petRun.collectedName)}
         for _,line in ipairs(petRun.trace)do out[#out+1]=line end
         return out
     end
@@ -1376,80 +1645,57 @@ do
     end
 end
 
--- Preparação da mineração: Tool real na mão e estado observado do botão nativo.
-minePrep={ready=false,state='Desligado',equips=0,clicks=0,trace={}}
+-- Auto Swing próprio pela ativação normal da Tool, validada no teste do usuário.
+minePrep={ready=false,state='Desligado',equips=0,activations=0,events=0,trace={}}
 do
-    local virtual,heldPoint,releaseAt,heldButton
-    local nextEquip,nextClick,roundClicks=0,0,0
+    local nextEquip,nextSwing=0,0
+    local heldTool,heldEgg,releaseAt,watchedTool,watch
     local function state(text)
-        if minePrep.state==text then return end
-        minePrep.state=text
+        if minePrep.state==text then return end minePrep.state=text
         if #minePrep.trace>=30 then table.remove(minePrep.trace,1)end
         minePrep.trace[#minePrep.trace+1]=string.format('+%.2f %s',now,clean(text))
     end
     local function release()
-        if not heldPoint then return true end
-        local ok,err=pcall(function()virtual:SendMouseButton(heldPoint,Enum.UserInputType.MouseButton1,false)end)
-        if not ok then releaseAt=now+.2 state('Falha ao soltar Auto Swing')log('MINERAR_LIBERACAO '..clean(err))return false end
-        heldPoint=nil heldButton=nil releaseAt=nil
-        if clickOwner=='mining'then clickOwner=nil end
-        nextClick=now+.65
-        return true
+        if not heldTool then return end local tool=heldTool heldTool=nil heldEgg=nil
+        local ok,err=pcall(function()tool:Deactivate()end)
+        if not ok then log('SWING_RELEASE '..clean(err))end
     end
-    function minePrep.pause()
-        release()
-        nextClick=math.max(nextClick,now+.25)
+    local function disconnect()
+        if watch then watch:Disconnect()watch=nil end watchedTool=nil
     end
     function minePrep.reset(active)
-        minePrep.ready=false
-        release()
-        if minePrep.restorePanel then minePrep.restorePanel()end
-        nextEquip=now nextClick=now+.25 roundClicks=0
-        minePrep.toolName=nil minePrep.swingState=nil
-        state(active and 'Preparando mineração' or 'Desligado')
+        release()disconnect()minePrep.ready=false nextEquip=now nextSwing=now
+        minePrep.toolName=nil state(active and 'Preparando picareta'or 'Desligado')
     end
-    local function nativeButton()
-        local main=playerGui:FindFirstChild('MainUI')
-        local button=main and main:FindFirstChild('AutoSwing')
-        return button and(button:IsA('TextButton')or button:IsA('ImageButton'))and button or nil
-    end
+    function minePrep.pause()release()nextSwing=now+.2 end
     local function pickaxe(character)
         local node=playerGui
         for _,name in ipairs({'MobileScatchel','HotBarUi','BottomHUD','WoodenPickaxe'})do node=node and node:FindFirstChild(name)end
-        local named=node and node:GetAttribute('ToolName')
-        local bag=me:FindFirstChildOfClass('Backpack')
-        local choices={}
-        for _,parent in pairs({character,bag})do
-            for _,tool in ipairs(parent:GetChildren())do
-                if tool:IsA('Tool')then
-                    if type(named)=='string'and named~=''then
-                        if tool.Name==named then return tool end
-                    else
-                        local name=normalize(tool.Name)
-                        if name:find('pickaxe',1,true)or name:find('picareta',1,true)then
-                            choices[#choices+1]={tool=tool,rank=tonumber(tool.Name:match('^(%d+)'))or 0}
-                        end
-                    end
+        local wanted=node and node:GetAttribute('ToolName')local choices={}
+        for _,parent in pairs({character,me:FindFirstChildOfClass('Backpack')})do for _,tool in ipairs(parent:GetChildren())do
+            if tool:IsA('Tool')then
+                if type(wanted)=='string'and wanted~=''then if tool.Name==wanted then return tool end
+                elseif normalize(tool.Name):find('pickaxe',1,true)or normalize(tool.Name):find('picareta',1,true)then
+                    choices[#choices+1]={tool=tool,rank=tonumber(tool.Name:match('^(%d+)'))or 0}
                 end
             end
-        end
-        table.sort(choices,function(a,b)
-            if a.rank==b.rank then return a.tool.Name<b.tool.Name end
-            return a.rank>b.rank
-        end)
+        end end
+        table.sort(choices,function(a,b)if a.rank==b.rank then return a.tool.Name<b.tool.Name end return a.rank>b.rank end)
         return choices[1]and choices[1].tool
     end
+    local function nativeState()
+        local main=playerGui:FindFirstChild('MainUI')local button=main and main:FindFirstChild('AutoSwing')
+        if button then return button:GetAttribute('AutoSwingEnabled')end
+    end
     function minePrep.tick()
-        if heldPoint then
-            local button=nativeButton()
-            if not eggRun.active or petRun.active or speed.armed or(popup and popup.Parent)
-                or button~=heldButton or not auto2x.visible(button)or now+1e-6>=releaseAt then release()end
-            return
+        if heldTool then
+            if not eggRun.active or petRun.active or heldTool.Parent~=me.Character
+                or eggRun.target~=heldEgg or now+1e-6>=releaseAt then release()else return end
         end
         if not eggRun.active then minePrep.ready=false return end
         minePrep.ready=false
         local hum,root=avatarBody()
-        if not hum then state('Aguardando personagem')return end
+        if not hum then release()disconnect()state('Aguardando personagem')return end
         local tool=pickaxe(me.Character)
         if not tool then state('Aguardando picareta no inventário')return end
         minePrep.toolName=tool.Name
@@ -1458,63 +1704,38 @@ do
             if now>=nextEquip then
                 nextEquip=now+.8 minePrep.equips=minePrep.equips+1
                 local ok,err=pcall(function()hum:EquipTool(tool)end)
-                if not ok then state('Equipar recusado pelo cliente')log('MINERAR_EQUIP '..clean(err))end
+                if not ok then state('Equipar recusado')log('SWING_EQUIP '..clean(err))end
             end
             return
         end
-        local button=nativeButton()
-        if not button then state('Aguardando botão Auto Swing')return end
-        local value=button:GetAttribute('AutoSwingEnabled')
-        minePrep.swingState=value
-        if value==true then
-            minePrep.ready=true roundClicks=0
-            if minePrep.restorePanel then minePrep.restorePanel()end
-            state('Picareta e Auto Swing prontos')return
+        minePrep.ready=true
+        if watchedTool~=tool then
+            disconnect()watchedTool=tool
+            watch=tool.Activated:Connect(function()if alive then minePrep.events=minePrep.events+1 end end)
         end
-        if value~=false then state('Aguardando estado AutoSwingEnabled')return end
-        if speed.armed or(popup and popup.Parent)then state('Auto Swing · diagnóstico aberto')return end
-        if clickOwner then state('Auto Swing · aguardando toque anterior')return end
-        if not auto2x.visible(button)then state('Auto Swing fora da tela')return end
-        if now<nextClick then state('Aguardando confirmação do Auto Swing')return end
-        if roundClicks>=6 then
-            setEggActive(false)
-            state('Auto Swing não confirmou · reative Auto Egg')return
-        end
-        if not virtual then
-            local ok,result=pcall(function()return UIS:CreateVirtualInput()end)
-            if ok then virtual=result end
-            if not virtual then nextClick=now+1 state('Ative Auto Swing no jogo')return end
-        end
-        local point,reason=auto2x.clickPoint(button)
-        if not point then
-            if reason=='GUI do script cobre o botão'and minePrep.uncover then minePrep.uncover()nextClick=now+.15 end
-            state(reason)return
-        end
-        clickOwner='mining'
-        local ok,err=pcall(function()virtual:SendMouseButton(point,Enum.UserInputType.MouseButton1,true)end)
-        if not ok then clickOwner=nil nextClick=now+.8 state('Clique Auto Swing recusado')log('MINERAR_TOQUE '..clean(err))return end
-        heldPoint=point heldButton=button releaseAt=now+.08
-        minePrep.clicks=minePrep.clicks+1 roundClicks=roundClicks+1 minePrep.lastPoint=point
-        state('Ativando Auto Swing')
+        if nativeState()==true then minePrep.ready=false state('Desligue o Auto Swing do jogo')return end
+        minePrep.mode='Tool:Activate'
+        state('Picareta pronta · '..minePrep.mode)
+        if minePrep.mode~='Tool:Activate'or petRun.active or now<nextSwing then return end
+        if not galaxyFence.ready or not galaxyFence.allowed(root.Position)then return end
+        local info=eggRun.info
+        if not info or info.root~=eggRun.target or info.done or not info.root:IsDescendantOf(workspace)then return end
+        local near=eggGeometry(info,root.Position)
+        if not near or not tool.Enabled then return end
+        nextSwing=now+.35 heldTool=tool heldEgg=eggRun.target releaseAt=now+.08
+        minePrep.activations=minePrep.activations+1
+        local ok,err=pcall(function()tool:Activate()end)
+        if not ok then setEggActive(false)state('Ativação da Tool recusada')log('SWING_ACTIVATE '..clean(err))end
     end
     function minePrep.report()
-        local button=nativeButton()
-        local actual=button and button:GetAttribute('AutoSwingEnabled')
         local tool=me.Character and pickaxe(me.Character)
-        local out={'-- PREPARACAO DA MINERACAO --',
-            'Pronto='..tostring(minePrep.ready)..' estado='..minePrep.state,
-            'Picareta='..tostring(minePrep.toolName)..' equipada='..tostring(tool~=nil and tool.Parent==me.Character)..' AutoSwingEnabled='..tostring(actual),
-            'Equipar_pedidos='..minePrep.equips..' cliques_AutoSwing='..minePrep.clicks,
-            'Ultimo_clique='..(minePrep.lastPoint and string.format('(%.1f,%.1f)',minePrep.lastPoint.X,minePrep.lastPoint.Y)or 'nenhum'),
-            'Tool deve estar no personagem. Clica no botao somente com AutoSwingEnabled=false.',
-            'Usa o mesmo ajuste de coordenadas do 2x. Atributo local nao comprova golpes no servidor.'}
-        for _,line in ipairs(minePrep.trace)do out[#out+1]=line end
-        return out
+        local out={'-- AUTO SWING | TOOL --','Pronto='..tostring(minePrep.ready)..' estado='..minePrep.state,
+            'Picareta='..tostring(minePrep.toolName)..' equipada='..tostring(tool~=nil and tool.Parent==me.Character),
+            'Modo='..tostring(minePrep.mode)..' pedidos='..minePrep.activations..' Activated='..minePrep.events..' equipar='..minePrep.equips,
+            'Intervalo=350ms hold=80ms. Respeita Tool.Enabled. Nao altera dano, cooldown ou AutoSwingEnabled.'}
+        for _,line in ipairs(minePrep.trace)do out[#out+1]=line end return out
     end
-    function minePrep.close()
-        minePrep.ready=false release()
-        if not heldPoint then virtual=nil end
-    end
+    function minePrep.close()release()disconnect()minePrep.ready=false end
 end
 
 local function report()
@@ -1533,6 +1754,8 @@ local function report()
     for _,row in ipairs(auto2x.report())do result[#result+1]=row end
     for _,row in ipairs(petRun.report())do result[#result+1]=row end
     for _,row in ipairs(minePrep.report())do result[#result+1]=row end
+    for _,row in ipairs(galaxyFence.report())do result[#result+1]=row end
+    for _,row in ipairs(petPickup.report())do result[#result+1]=row end
     result[#result+1]='-- EVENTOS RECENTES --'
     for _,line in ipairs(lines)do result[#result+1]=line end
     return table.concat(result,"\n")
@@ -1565,6 +1788,7 @@ local namesButton=button('Nomes Todos',12,125,140)
 local noticesButton=button('Avisos ON',160,125,140)
 local nearButton=button('Ler perto',12,166,88)
 local miniButton=button('Ocultar',108,166,92)
+local limitButton=button('Limite',208,166,92)
 local footer=ui('Frame',{Name='ArrastarBase',Position=UDim2.fromOffset(6,358),Size=UDim2.fromOffset(300,22),
     BackgroundColor3=Color3.fromRGB(43,51,71),BackgroundTransparency=.35,BorderSizePixel=0,Active=true},panel)
 ui('UICorner',{CornerRadius=UDim.new(0,6)},footer)
@@ -1572,13 +1796,6 @@ status=ui('TextLabel',{Text='Mínimo 10T/s · Todos',Position=UDim2.fromOffset(6
     BackgroundTransparency=1,TextColor3=Color3.fromRGB(174,190,218),Font=Enum.Font.Gotham,TextSize=11,Active=true},footer)
 local mini=button('Pets',12,130,60,gui)
 mini.Visible=false
-local hiddenForPrep=false
-function minePrep.uncover()
-    if panel.Visible then hiddenForPrep=true panel.Visible=false mini.Visible=true end
-end
-function minePrep.restorePanel()
-    if hiddenForPrep then hiddenForPrep=false panel.Visible=true mini.Visible=false end
-end
 
 eggButton=button('Auto Egg OFF',12,205,128)
 eggStatus=ui('TextLabel',{Text='Desligado',Position=UDim2.fromOffset(148,205),Size=UDim2.fromOffset(152,32),
@@ -1623,6 +1840,49 @@ connect(noticesButton.Activated,function()
     noticesButton.Text=notificationsEnabled and 'Avisos ON' or 'Avisos OFF'
     if not notificationsEnabled then clearNotices()end
 end)
+
+local function showFence()
+    if eggRun.active then setEggActive(false)end
+    if petRun.enabled then petRun.setEnabled(false)end
+    auto2x.pause()minePrep.pause()
+    if popup then popup:Destroy()popup=nil end
+    local modal=ui('Frame',{Name='LimiteGalaxy',AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
+        Size=UDim2.fromOffset(296,240),BackgroundColor3=Color3.fromRGB(18,21,30),BorderSizePixel=0},gui)
+    popup=modal
+    ui('UICorner',{CornerRadius=UDim.new(0,10)},modal)
+    local title=ui('TextLabel',{Text='Limite · A/B na linha, Dentro na Galaxy',Position=UDim2.fromOffset(8,7),Size=UDim2.fromOffset(280,24),
+        BackgroundTransparency=1,TextColor3=Color3.fromRGB(240,244,255),Font=Enum.Font.GothamBold,TextSize=12},modal)
+    local a,b,inside=galaxyFence.a,galaxyFence.b,galaxyFence.inside
+    local markA=button('A',8,40,88,modal)local markB=button('B',104,40,88,modal)local markInside=button('Dentro',200,40,88,modal)
+    local apply=button('Aplicar',8,78,136,modal)local clear=button('Limpar',152,78,136,modal)
+    local text=ui('TextBox',{Text='',TextWrapped=true,MultiLine=true,ClearTextOnFocus=false,TextEditable=false,
+        Position=UDim2.fromOffset(8,116),Size=UDim2.fromOffset(280,76),BackgroundColor3=Color3.fromRGB(25,29,40),
+        Font=Enum.Font.Code,TextSize=10,TextColor3=Color3.fromRGB(235,241,255),TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top},modal)
+    local copy=button('Copiar',8,200,136,modal)local done=button('Fechar',152,200,136,modal)
+    local ownLinks={}
+    local function wire(signal,fn)ownLinks[#ownLinks+1]=signal:Connect(fn)end
+    local function fmt(v)return v and string.format('Vector3.new(%.3f, %.3f, %.3f)',v.X,v.Y,v.Z)or 'nao marcado'end
+    local function refresh()
+        text.Text='CM GALAXY LIMITE V1\nA='..fmt(a)..'\nB='..fmt(b)..'\nDentro='..fmt(inside)..'\nMargem=4 studs'
+    end
+    local function mark(which)
+        local _,root=avatarBody()
+        if not root then title.Text='Aguardando personagem'return end
+        if which=='A'then a=root.Position elseif which=='B'then b=root.Position else inside=root.Position end
+        title.Text=which..' marcado'refresh()
+    end
+    wire(markA.Activated,function()mark('A')end)wire(markB.Activated,function()mark('B')end)
+    wire(markInside.Activated,function()mark('Dentro')end)
+    wire(apply.Activated,function()local _,message=galaxyFence.configure(a,b,inside,true)title.Text=message refresh()end)
+    wire(clear.Activated,function()galaxyFence.clear()a=nil b=nil inside=nil title.Text='Limite limpo'refresh()end)
+    wire(copy.Activated,function()
+        local ok=false if type(setclipboard)=='function'then ok=pcall(setclipboard,text.Text)end
+        if ok then title.Text='Copiado'else text.TextEditable=true text:CaptureFocus()text.SelectionStart=1 text.CursorPosition=#text.Text+1 title.Text='Selecionado · copie pelo celular'end
+    end)
+    wire(done.Activated,function()modal:Destroy()if popup==modal then popup=nil end end)
+    wire(modal.Destroying,function()for _,c in ipairs(ownLinks)do c:Disconnect()end ownLinks={}if popup==modal then popup=nil end end)
+    refresh()
+end
 
 local function showReport()
     auto2x.pause()
@@ -1718,9 +1978,10 @@ connect(espButton.Activated,function()
 end)
 connect(capture.Activated,startRecord)
 connect(reportButton.Activated,showReport)
+connect(limitButton.Activated,showFence)
 connect(nearButton.Activated,readNear)
-connect(miniButton.Activated,function()hiddenForPrep=false panel.Visible=false mini.Visible=true end)
-connect(mini.Activated,function()hiddenForPrep=false panel.Visible=true mini.Visible=false end)
+connect(miniButton.Activated,function()panel.Visible=false mini.Visible=true end)
+connect(mini.Activated,function()panel.Visible=true mini.Visible=false end)
 local drag
 local panelScale=ui('UIScale',{Scale=1},panel)
 local lastViewX,lastViewY
