@@ -1,9 +1,9 @@
--- V20 | PETS POR VALOR | BUILD V20-20261216-A
--- Pets por Valor v20 | Pontos Saída/Safe e diagnóstico passivo do AKZ e da entrega.
+-- V21 | PETS POR VALOR | BUILD V21-20261216-A
+-- Pets por Valor v21 | Entrega e retorno, recuperação do mesmo pet, evasão AKZ, halo 40 e aviso sonoro.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V20"
-local BUILD = "V20-20261216-A"
+local VERSION = "V21"
+local BUILD = "V21-20261216-A"
 print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
 local request = ...
 local Players = game:GetService("Players")
@@ -12,8 +12,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV20"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18','PetsPorValorV19',ID})do
+local ID = "PetsPorValorV21"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18','PetsPorValorV19','PetsPorValorV20',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -46,7 +46,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local badge = ui("TextLabel",{
-    Name="VersaoV20",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
+    Name="VersaoV21",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
     Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
     BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
     Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
@@ -55,7 +55,7 @@ local badge = ui("TextLabel",{
 },gui)
 task.delay(6,function()if badge.Parent then badge:Destroy()end end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV20_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV21_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -277,8 +277,11 @@ end
 local notices, noticeSerial, noticeCount = {}, 0, 0
 local noticeLayer=ui('Frame',{Name='Avisos',AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-16,0,78),
     Size=UDim2.fromOffset(224,200),BackgroundTransparency=1,Active=false},gui)
+local noticeSound=ui('Sound',{Name='SomAvisoPet',SoundId='rbxasset://sounds/electronicpingshort.wav',
+    Volume=3,PlaybackSpeed=.85,Looped=false},gui)
 local function notice(data)
     if not notificationsEnabled then return end
+    pcall(function()noticeSound.TimePosition=0 noticeSound:Play()end)
     if #notices==3 then notices[1].card:Destroy()table.remove(notices,1)end
     noticeSerial=noticeSerial+1 noticeCount=noticeCount+1
     local card=ui('CanvasGroup',{Name='Aviso_'..noticeSerial,Size=UDim2.new(1,0,0,58),
@@ -314,6 +317,7 @@ local function tickNotices()
     end
 end
 local function clearNotices()
+    pcall(function()noticeSound:Stop()end)
     for _,row in ipairs(notices)do row.card:Destroy()end
     notices={}
 end
@@ -402,11 +406,11 @@ local function inspect(root,force,silent)
 end
 -- Auto Egg navega com Humanoid:Move; a picareta usa a ativação normal da Tool.
 local Paths=game:GetService('PathfindingService')
-local eggButton,eggStatus,petRun,minePrep,galaxyFence,petPickup,eggFloat,routeDiag
+local eggButton,eggStatus,petRun,minePrep,galaxyFence,petPickup,eggFloat,routeDiag,petTransit
 local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
-local EGG_BIND='PetsAutoEggV20_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV21_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -569,14 +573,17 @@ function eggRun.checkReach(info)
     local reach=eggRun.reach
     if not reach or reach.target~=info.root then return end
     if reach.health~=info.health then
-        reach.health=info.health reach.swings=0 reach.started=nil
+        reach.health=info.health reach.swings=0 reach.started=nil reach.nativeStarted=nil
         return
     end
+    local native=minePrep.mode=='Auto Swing do jogo'
+    if native and eggRun.parked then reach.nativeStarted=reach.nativeStarted or now else reach.nativeStarted=nil end
+    local attempted=native and reach.nativeStarted and now-reach.nativeStarted>=1.4
+        or(not native and reach.swings>=3 and reach.started and now-reach.started>=1.1)
     -- Anéis decorativos ampliam a caixa. Só aproxima após tentativas reais sem queda de HP.
     if type(info.health)~='number'or math.max(info.size.X,info.size.Z)<12
-        or not eggRun.parked or not minePrep.ready or reach.swings<3
-        or not reach.started or now-reach.started<1.1 then return end
-    reach.swings=0 reach.started=nil
+        or not eggRun.parked or not minePrep.ready or not attempted then return end
+    reach.swings=0 reach.started=nil reach.nativeStarted=nil
     local limit=math.max(info.size.X,info.size.Z)/2+EGG_STANDOFF
     local before=reach.inset
     reach.inset=math.min(limit,before+math.clamp((limit-before)*.5,6,24))
@@ -865,7 +872,10 @@ local function moveEgg(dt)
 end
 Run:BindToRenderStep(EGG_BIND,Enum.RenderPriority.Character.Value+1,function(dt)
     if not alive then return end
-    if petRun and petRun.active then
+    if petTransit and petTransit.active then
+        local ok,err=safe(petTransit.move,dt)
+        if not ok then petTransit.fail('Erro de transporte: '..clean(err))end
+    elseif petRun and petRun.active then
         local ok=safe(petRun.move,dt)
         if not ok then petRun.setEnabled(false)petRun.state='Erro de movimento'end
     elseif eggRun.active then
@@ -893,7 +903,7 @@ do
         return galaxyFence.ready and planar(position-galaxyFence.a):Dot(galaxyFence.normal)or -math.huge
     end
     function galaxyFence.allowed(position)return galaxyFence.ready and galaxyFence.distance(position)>=galaxyFence.margin-.01 end
-    function galaxyFence.enforced()return galaxyFence.ready and(eggRun.active or(petRun and petRun.active))end
+    function galaxyFence.enforced()return galaxyFence.ready and not(petTransit and petTransit.active)and(eggRun.active or(petRun and petRun.active))end
     function galaxyFence.limit(position,motion,dt)
         if not galaxyFence.enforced()then return motion end
         local normal=galaxyFence.normal
@@ -1033,7 +1043,7 @@ do
     end
     local function receipt(s,hum)
         local character=me.Character
-        if character and s.target:IsDescendantOf(character)then return 'Modelo no personagem'end
+        if character and s.target:IsDescendantOf(character)then return 'Modelo no personagem',nil end
         local seat=hum.SeatPart
         if seat and seat:IsDescendantOf(s.target)then return 'Montado no pet'end
         if petPickup.attached(s.target,hum)then return 'Pet ligado ao personagem'end
@@ -1041,7 +1051,7 @@ do
         if bag and s.target:IsDescendantOf(bag)then return 'Modelo na mochila'end
         for tool in pairs(tools())do
             local name=normalize(tool.Name)
-            if not s.before[tool]and(name==s.name or name==s.rootName)then return 'Nova Tool: '..tool.Name end
+            if not s.before[tool]and(name==s.name or name==s.rootName)then return 'Nova Tool: '..tool.Name,tool end
         end
     end
     function petPickup.start(data)
@@ -1051,13 +1061,20 @@ do
         local duration=math.max(0,prompt.HoldDuration)
         petPickup.pending={target=petRun.target,prompt=prompt,before=tools(),name=normalize(data.name),
             rootName=normalize(petRun.target.Name),duration=duration,next=now,expires=now+math.max(10,duration*3+8),attempts=0}
-        petPickup.receipt=nil petPickup.state='Preparando interação'petPickup.targetName=data.name petPickup.duration=duration
+        petPickup.receipt=nil petPickup.cargo=nil petPickup.state='Preparando interação'petPickup.targetName=data.name petPickup.duration=duration
+    end
+    function petPickup.owned(cargo,hum)
+        if not cargo then return false end
+        local character=me.Character local bag=me:FindFirstChildOfClass('Backpack')
+        local function inHand(obj)return obj and((character and obj:IsDescendantOf(character))or(bag and obj:IsDescendantOf(bag)))end
+        return inHand(cargo.item)or inHand(cargo.model)or(cargo.model and petPickup.attached(cargo.model,hum))or false
     end
     function petPickup.poll(hum,root,allowStart)
         local s=petPickup.pending if not s then return end
-        local owned=receipt(s,hum)
+        local owned,item=receipt(s,hum)
         if owned then
             release(s)petPickup.receipt=owned petPickup.state='Coleta confirmada no cliente'
+            petPickup.cargo={model=s.target,item=item,character=me.Character}
             petPickup.pending=nil return 'confirmed',owned
         end
         if now>s.expires then release(s)petPickup.state='Coleta sem confirmação'return 'failed',petPickup.state end
@@ -1137,10 +1154,17 @@ do
         trace(reason)
     end
     function petRun.setEnabled(value)
+        if petTransit and petTransit.active then petTransit.cancel('Interrompido pelo jogador')end
         petRun.enabled=value petRun.carrying=false petRun.collectedName=nil
         stop(value and 'Aguardando pet' or 'Desligado')
         petRun.nextSearch=now
         if petRun.button then petRun.button.Text=value and 'Ir ao Pet ON'or 'Ir ao Pet OFF'end
+    end
+    petRun.abort=stop
+    function petRun.recover(model,name,income)
+        stop('Recuperando o mesmo pet')
+        petRun.enabled=true petRun.carrying=false petRun.target=model petRun.name=name petRun.income=income
+        petRun.active=true petRun.arrived=false petRun.attempts=0 petRun.checkAt=now
     end
     local function worldPet(root)
         local folder=workspace:FindFirstChild('WorldAnimals')
@@ -1170,7 +1194,7 @@ local function planPetPath(hum,root,info)
     brakeEgg(hum,root)
     petRun.attempts=(petRun.attempts or 0)+1
     local _,point=eggGeometry(info,root.Position)
-    if not galaxyFence.allowed(point)then stop('Aproximação do pet fora da Galaxy',true)return end
+    if not(petTransit and petTransit.recovering)and not galaxyFence.allowed(point)then stop('Aproximação do pet fora da Galaxy',true)return end
     local goal=Vector3.new(point.X,info.cf.Position.Y-info.size.Y/2+1,point.Z)
     pcall(function()
         local params=RaycastParams.new()
@@ -1197,7 +1221,7 @@ local function planPetPath(hum,root,info)
         end
         if not ok or not points or #points<2 then r.failed='sem_rota' return end
         if planar(root.Position-r.origin).Magnitude>4 then r.failed='origem_mudou' return end
-        for i=2,#points do if not galaxyFence.allowed(points[i].Position)then r.failed='rota_sai_Galaxy'return end end
+        for i=2,#points do if not(petTransit and petTransit.recovering)and not galaxyFence.allowed(points[i].Position)then r.failed='rota_sai_Galaxy'return end end
         r.points=points
         r.blocked=r.path.Blocked:Connect(function(index)
             if petRun.route==r and index>=r.index then r.failed='obstaculo' end
@@ -1208,7 +1232,12 @@ end
 
     function petRun.tick()
         if not petRun.enabled then return end
-        if petRun.carrying then petRun.state='Pet coletado · aguardando próxima etapa'return end
+        if petTransit and petTransit.active and not petTransit.recovering then return end
+        if petRun.carrying then
+            if petTransit then petTransit.monitorManual()end
+            if petRun.carrying then petRun.state='Pet coletado · na mão'end
+            return
+        end
         if not galaxyFence.ready then petRun.state='Marque o limite em Limite'return end
         local hum,root=avatarBody()
         if not hum then
@@ -1221,25 +1250,28 @@ end
             return
         end
         if petPickup.pending then
-            local result,message=petPickup.poll(hum,root,galaxyFence.allowed(root.Position))
+            local result,message=petPickup.poll(hum,root,(petTransit and petTransit.recovering)or galaxyFence.allowed(root.Position))
             if result=='confirmed'then
-                local name=petRun.name
+                local name,income=petRun.name,petRun.income
+                local cargo=petPickup.cargo
                 stop('Pet coletado · '..message)
                 petRun.carrying=true petRun.collectedName=name
+                if petTransit then petTransit.begin(cargo,name,income)end
                 trace('COLETA_CONFIRMADA '..tostring(name)..' '..message)return
             elseif result=='failed'then
                 stop(message,true)petRun.enabled=false
+                if petTransit and petTransit.recovering then petTransit.fail(message)end
                 if petRun.button then petRun.button.Text='Ir ao Pet OFF'end
                 return
             elseif result=='approach'then petRun.arrived=false
             elseif not worldPet(petRun.target)then petRun.state=petPickup.state return end
         end
-        if not galaxyFence.allowed(root.Position)then releaseRoute()petRun.state='Voltando para Galaxy'return end
+        if not(petTransit and petTransit.recovering)and not galaxyFence.allowed(root.Position)then releaseRoute()petRun.state='Voltando para Galaxy'return end
         if now<(petRun.checkAt or 0)then return end
         petRun.checkAt=now+.10
         if not worldPet(petRun.target)then stop('Pet saiu do mapa')return end
         local ok,data=safe(read,petRun.target)
-        if not ok or not data.confirmed then stop('Pet deixou de atender ao filtro')return end
+        if not ok or(not data.confirmed and not(petTransit and petTransit.recovering))then stop('Pet deixou de atender ao filtro')return end
         petRun.info={root=petRun.target,cf=data.cf,size=data.size,done=false}
         petRun.income=data.income
         if hum.Sit or hum.PlatformStand or root.Anchored or hum.WalkSpeed<=0 then
@@ -1271,7 +1303,7 @@ end
         if not alive or not petRun.active then return end
         local hum,root=avatarBody()
         if not hum then return end
-        local recovery=galaxyFence.recovery(root.Position)
+        local recovery=not(petTransit and petTransit.recovering)and galaxyFence.recovery(root.Position)
         if recovery and not hum.Sit and not hum.PlatformStand and not root.Anchored then
             driveEgg(hum,root,recovery,0,dt)petRun.state='Voltando para Galaxy'return
         end
@@ -1344,7 +1376,7 @@ end
 end
 
 -- Pontos da rota e leitura passiva de AKZ/coleta/entrega antes de automatizar o transporte.
-routeDiag={enabled=false,recording=false,trace={},candidates={},state='Desligado',straight=true}
+routeDiag={enabled=false,recording=false,trace={},candidates={},state='Desligado',straight=true,radius=40}
 do
     local exitKey,safeKey,straightKey='CMGalaxyRouteExit','CMGalaxyRouteSafe','CMGalaxyRouteStraight'
     local nextScan,nextRead,nextNpc=0,0,0
@@ -1393,33 +1425,27 @@ do
         if not value and routeDiag.markers then routeDiag.markers:Destroy()routeDiag.markers=nil end
         if routeDiag.refresh then routeDiag.refresh()end
     end
+    function routeDiag.tracking()
+        return routeDiag.enabled or(petTransit and petTransit.active and petTransit.phase~='RETURN')
+    end
     local function findNpc()
-        local world=workspace:FindFirstChild('WorldAnimals')
-        local best,score=nil,-math.huge routeDiag.candidates={}
-        for _,obj in ipairs(workspace:GetDescendants())do
-            if(obj:IsA('Model')or obj:IsA('BasePart'))and normalize(obj.Name)=='akz'
-                and not(world and obj:IsDescendantOf(world))and not inBase(obj)
-                and(not obj:IsA('Model')or not Players:GetPlayerFromCharacter(obj))
-                and not(me.Character and obj:IsDescendantOf(me.Character))then
-                local cf=compact(obj)
-                if cf then
-                    local hum=obj:FindFirstChildOfClass('Humanoid')
-                    local points=(hum and 100 or 0)+(obj:IsA('Model')and 20 or 0)
-                    local full=path(obj)
-                    if full:lower():find('galaxy',1,true)then points=points+30 end
-                    if #routeDiag.candidates<12 then routeDiag.candidates[#routeDiag.candidates+1]=full..' Humanoid='..tostring(hum~=nil)..' pos='..fmt(cf.Position)end
-                    if points>score then best,score=obj,points end
-                end
-            end
-        end
-        if best~=routeDiag.npc then add('AKZ_SELECIONADO '..(best and path(best)or 'nenhum'))end
-        routeDiag.npc=best
-        if not routeDiag.recording then routeDiag.state=best and 'AKZ encontrado'or 'AKZ não encontrado'end
+        local node=workspace
+        for _,name in ipairs({'Zones','Zones','Galaxy','Akz'})do node=node and node:FindFirstChild(name)end
+        local cf=node and compact(node)
+        if not cf then node=nil end
+        if node~=routeDiag.npc then add('AKZ_SELECIONADO '..(node and path(node)or 'nenhum'))end
+        routeDiag.npc=node routeDiag.candidates={}
+        if node then routeDiag.candidates[1]=path(node)..' Humanoid='..tostring(node:FindFirstChildOfClass('Humanoid')~=nil)..' pos='..fmt(cf.Position)end
+        if not routeDiag.recording then routeDiag.state=node and 'AKZ encontrado'or 'AKZ não encontrado'end
         if routeDiag.refresh then routeDiag.refresh()end
+    end
+    function routeDiag.getNpc()
+        if not routeDiag.npc or not routeDiag.npc:IsDescendantOf(workspace)then findNpc()end
+        return routeDiag.npc
     end
     local function visual()
         local npc=routeDiag.npc
-        if not routeDiag.enabled or not npc or not npc:IsDescendantOf(workspace)then
+        if not routeDiag.tracking()or not npc or not npc:IsDescendantOf(workspace)then
             if routeDiag.markers then routeDiag.markers:Destroy()routeDiag.markers=nil end
             return
         end
@@ -1429,15 +1455,23 @@ do
             routeDiag.anchor=ui('Part',{Name='CaixaVisual',Anchored=true,CanCollide=false,CanTouch=false,CanQuery=false,
                 Transparency=1,Size=size,CFrame=cf},folder)
             ui('SelectionBox',{Adornee=routeDiag.anchor,LineThickness=.06,Color3=Color3.fromRGB(255,45,55),SurfaceTransparency=1},folder)
-            routeDiag.highlight=ui('Highlight',{Adornee=npc,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop,
-                FillColor=Color3.fromRGB(255,30,45),OutlineColor=Color3.fromRGB(255,30,45),FillTransparency=.9,OutlineTransparency=0},folder)
-            local board=ui('BillboardGui',{Adornee=routeDiag.anchor,Size=UDim2.fromOffset(120,24),AlwaysOnTop=true},folder)
-            routeDiag.label=ui('TextLabel',{Text='AKZ',Size=UDim2.fromScale(1,1),BackgroundTransparency=1,
-                Font=Enum.Font.GothamBold,TextSize=14,TextColor3=Color3.fromRGB(255,255,255),TextStrokeTransparency=.2},board)
-            routeDiag.board=board
+            routeDiag.ring={}
+            for i=1,32 do
+                local a=(i-1)*math.pi*2/32 local b=i*math.pi*2/32
+                local p=Vector3.new(math.cos(a)*routeDiag.radius,0,math.sin(a)*routeDiag.radius)
+                local q=Vector3.new(math.cos(b)*routeDiag.radius,0,math.sin(b)*routeDiag.radius)
+                local line=ui('Part',{Name='Halo_'..i,Anchored=true,CanCollide=false,CanTouch=false,CanQuery=false,
+                    Material=Enum.Material.Neon,Color=Color3.fromRGB(255,40,50),Transparency=.15,
+                    Size=Vector3.new(.2,.15,(q-p).Magnitude)},folder)
+                routeDiag.ring[i]={part=line,a=p,b=q}
+            end
         end
-        routeDiag.anchor.CFrame=cf routeDiag.anchor.Size=size routeDiag.highlight.Adornee=npc
-        routeDiag.board.StudsOffsetWorldSpace=Vector3.new(0,size.Y/2+2,0)
+        routeDiag.anchor.CFrame=cf routeDiag.anchor.Size=size
+        local center=Vector3.new(cf.Position.X,cf.Position.Y-size.Y/2+.18,cf.Position.Z)
+        for _,line in ipairs(routeDiag.ring)do
+            local a,b=center+line.a,center+line.b
+            line.part.CFrame=CFrame.lookAt((a+b)*.5,b)
+        end
     end
     local function snapshot(hum,root)
         local present=inventory()local parts={}
@@ -1493,7 +1527,7 @@ do
         if routeDiag.refresh then routeDiag.refresh()end
     end
     function routeDiag.tick()
-        if not routeDiag.enabled and not routeDiag.recording then return end
+        if not routeDiag.tracking()and not routeDiag.recording then return end
         if now>=nextScan then nextScan=now+3 findNpc()end
         if not routeDiag.recording then return end
         if now>=routeDiag.expires then routeDiag.recording=false routeDiag.state='Tempo encerrado'if routeDiag.refresh then routeDiag.refresh()end return end
@@ -1521,21 +1555,265 @@ do
     end
     connect(Prompts.PromptButtonHoldBegan,function(prompt,player)observePrompt(prompt,player,'RIDE_INICIO')end)
     connect(Prompts.PromptTriggered,function(prompt,player)observePrompt(prompt,player,'RIDE')end)
-    connect(Run.RenderStepped,function()if routeDiag.enabled then safe(visual)end end)
+    connect(Run.RenderStepped,function()safe(visual)end)
     function routeDiag.report()
         local out={'CM GALAXY ROTA DBG V1 | BUILD='..BUILD..' | PlaceId='..game.PlaceId,
             'Saida='..fmt(routeDiag.exit),'Safe_marcada='..fmt(routeDiag.safe),'Safe_reta='..fmt(routeDiag.aligned),
             'Reto='..tostring(routeDiag.straight)..' eixo='..tostring(routeDiag.axis)..' pontos_prontos='..tostring(routeDiag.ready==true),
             'AKZ='..(routeDiag.npc and path(routeDiag.npc)or 'nao encontrado')..' estado='..routeDiag.state,
-            'Leitura passiva. Impacto, perda e entrega precisam de validacao; nao controla rotas ou esquiva nesta etapa.',
+            'Gravador passivo; transporte usa movimento normal. Halo AKZ=40 studs. Entrega observa fim da posse perto da Safe.',
             '-- CANDIDATOS AKZ --'}
         for _,line in ipairs(routeDiag.candidates)do out[#out+1]=line end
         out[#out+1]='-- GRAVACAO --'
         for _,line in ipairs(routeDiag.trace)do out[#out+1]=line end
+        if petTransit and petTransit.report then for _,line in ipairs(petTransit.report())do out[#out+1]=line end end
         return table.concat(out,'\n')
     end
     function routeDiag.close()routeDiag.recording=false routeDiag.setEnabled(false)end
     routeDiag.apply(playerGui:GetAttribute(exitKey),playerGui:GetAttribute(safeKey),playerGui:GetAttribute(straightKey),false)
+    if not routeDiag.ready then
+        routeDiag.apply(Vector3.new(-2984.795,3.150,-33.710),Vector3.new(-348.286,3.143,-41.428),true,true)
+    end
+end
+
+-- Transporte normal, posse local e recuperação do mesmo pet. Sem teleporte ou alteração de colisões.
+petTransit={enabled=playerGui:GetAttribute('CMGalaxyDeliverEnabled')~=false,active=false,recovering=false,
+    phase='IDLE',trace={},delivered=0,recoveries=0,state='Aguardando coleta'}
+do
+    local npcRef,npcPosition,npcAt,npcVelocity
+    local manualLost,nextSteer,steer,evadeSide=0,0,nil,nil
+    local lastRoot,motionAt
+    local function trace(text)
+        if #petTransit.trace>=90 then table.remove(petTransit.trace,1)end
+        petTransit.trace[#petTransit.trace+1]=string.format('+%.2f %s',now,clean(text))
+    end
+    local function phase(value,message)
+        petTransit.phase=value petTransit.recovering=value=='RECOVER'
+        petTransit.state=message petRun.state=message nextSteer=0 steer=nil
+        trace(value..' '..message)
+    end
+    local function body()
+        local hum,root=avatarBody()
+        if not hum or me.Character~=(petTransit.cargo and petTransit.cargo.character)then return end
+        return hum,root
+    end
+    local function owned(hum)return petPickup.owned(petTransit.cargo,hum)end
+    local function safeDistance(position)
+        if not routeDiag.ready then return math.huge end
+        return math.min(planar(position-routeDiag.safe).Magnitude,planar(position-routeDiag.aligned).Magnitude)
+    end
+    local function nearSafe(root)
+        return safeDistance(root.Position)<=10 and math.abs(root.Position.Y-routeDiag.safe.Y)<9
+    end
+    local function sampleNpc(root)
+        local npc=routeDiag.getNpc()
+        if not npc then npcRef=nil npcPosition=nil npcAt=nil npcVelocity=Vector3.zero return end
+        local cf=compact(npc)if not cf then return end
+        local position=cf.Position
+        local part=bodyOf(npc)
+        local velocity=part and part.AssemblyLinearVelocity
+        if not velocity then velocity=Vector3.zero end
+        if npcRef==npc and npcPosition and npcAt and now-npcAt>=.035 then
+            local measured=planar(position-npcPosition)*(1/(now-npcAt))
+            if measured.Magnitude<500 then velocity=measured end
+        elseif velocity.Magnitude<1 then
+            local hum=npc:FindFirstChildOfClass('Humanoid')
+            local toward=planar(root.Position-position)
+            if hum and type(hum.WalkSpeed)=='number'and toward.Magnitude>.1 then velocity=toward.Unit*hum.WalkSpeed end
+        end
+        if npcRef~=npc or not npcAt or now-npcAt>=.035 then
+            npcRef,npcPosition,npcAt,npcVelocity=npc,position,now,planar(velocity)
+        end
+    end
+    function petTransit.cancel(reason)
+        local hum,root=avatarBody()
+        if hum and root and not hum.PlatformStand then brakeEgg(hum,root)end
+        petTransit.active=false petTransit.recovering=false petTransit.phase='IDLE'
+        petTransit.state=reason or 'Desligado'petTransit.cargo=nil manualLost=0
+        nextSteer=0 steer=nil evadeSide=nil restoreEggFacing()
+    end
+    function petTransit.fail(reason)
+        petTransit.cancel(reason)petRun.abort(reason)
+        petRun.enabled=false
+        if petRun.button then petRun.button.Text='Ir ao Pet OFF'end
+        trace('INTERROMPIDO '..reason)
+    end
+    function petTransit.setEnabled(value)
+        petTransit.enabled=value playerGui:SetAttribute('CMGalaxyDeliverEnabled',value)
+        if not value and petTransit.active then petTransit.cancel('Entrega automática desligada')end
+        if routeDiag.refresh then routeDiag.refresh()end
+    end
+    function petTransit.begin(cargo,name,income)
+        manualLost=0
+        if not petTransit.enabled or not routeDiag.ready or not cargo then return end
+        local returning=petTransit.active and petTransit.recovering
+        petTransit.cargo=cargo petTransit.name=name petTransit.income=income
+        petTransit.active=true petTransit.lostAt=nil petTransit.releaseAt=nil petTransit.atSafe=nil
+        npcRef=nil npcPosition=nil npcAt=nil nextSteer=0 steer=nil
+        local hum,root=body()
+        if not hum then petTransit.fail('Personagem mudou após coleta')return end
+        setEggActive(false)
+        lastRoot=root.Position motionAt=now
+        local axis=planar(routeDiag.aligned-routeDiag.exit).Unit
+        local progress=planar(root.Position-routeDiag.exit):Dot(axis)
+        if returning and progress>20 then phase('BASE','Levando pet à Safe')
+        else phase('EXIT','Saindo da Galaxy com pet')end
+        if returning then petTransit.recoveries=petTransit.recoveries+1 end
+        trace('CARGA '..tostring(name)..' '..path(cargo.model))
+    end
+    function petTransit.monitorManual()
+        local hum=avatarBody()
+        if not hum or petPickup.owned(petPickup.cargo,hum)then manualLost=0 return end
+        if manualLost==0 then manualLost=now return end
+        if now-manualLost<.5 then return end
+        petRun.carrying=false petRun.collectedName=nil petRun.nextSearch=now
+        petRun.state='Aguardando próximo pet'petPickup.cargo=nil manualLost=0
+    end
+    local function deliver(root)
+        local hum=avatarBody()if hum then brakeEgg(hum,root)end
+        petTransit.delivered=petTransit.delivered+1 petTransit.releaseAt=nil
+        petRun.carrying=false petRun.collectedName=nil petPickup.cargo=nil
+        phase('RETURN','Voltando à Galaxy')
+        trace('ENTREGA_LOCAL posse encerrou perto da Safe; pet='..tostring(petTransit.name))
+        lastRoot=root.Position motionAt=now
+    end
+    function petTransit.tick()
+        if not petTransit.active then return end
+        local hum,root=body()
+        if not hum then petTransit.fail('Personagem indisponível durante transporte')return end
+        if not routeDiag.ready then petTransit.fail('Rota sem Saída/Safe')return end
+        if petTransit.phase~='RETURN'then sampleNpc(root)end
+        if petTransit.phase=='RECOVER'then
+            if not petRun.active and not petPickup.pending then petTransit.fail('Recuperação interrompida: '..petRun.state)end
+            return
+        end
+        if petTransit.phase~='RETURN'then
+            local holding=owned(hum)
+            if not holding then
+                if nearSafe(root)and not hum.PlatformStand and hum.FloorMaterial~=Enum.Material.Air
+                    and(not npcPosition or planar(npcPosition-root.Position).Magnitude>routeDiag.radius+5)then
+                    petTransit.releaseAt=petTransit.releaseAt or now
+                    if now-petTransit.releaseAt>=.35 then deliver(root)return end
+                    petRun.state='Confirmando entrega local'return
+                end
+                petTransit.releaseAt=nil
+                if petTransit.phase~='DROPPED'then
+                    petTransit.lostAt=now
+                    phase('DROPPED','Pet caiu · aguardando pouso')
+                end
+            elseif petTransit.phase=='DROPPED'then
+                petTransit.lostAt=nil
+                phase('BASE','Posse restabelecida · indo à Safe')
+            end
+        end
+        if petTransit.phase=='DROPPED'then
+            local world=workspace:FindFirstChild('WorldAnimals')local model=petTransit.cargo.model
+            if now-petTransit.lostAt>12 then petTransit.fail('Pet perdido sem recuperação local')return end
+            if now-petTransit.lostAt<.85 or hum.PlatformStand or hum.Sit or hum.FloorMaterial==Enum.Material.Air then return end
+            if not world or not model:IsDescendantOf(world)then return end
+            phase('RECOVER','Voltando ao mesmo pet derrubado')
+            petRun.recover(model,petTransit.name,petTransit.income)
+            return
+        end
+        if hum.Sit or hum.PlatformStand or root.Anchored or hum.WalkSpeed<=0 then
+            petRun.state='Aguardando controle do personagem'return
+        end
+        if lastRoot and planar(root.Position-lastRoot).Magnitude>=1 then lastRoot=root.Position motionAt=now end
+        if not petTransit.atSafe and motionAt and now-motionAt>5 and hum.FloorMaterial~=Enum.Material.Air then
+            petTransit.fail('Transporte sem progresso; verifique o corredor')
+        end
+    end
+    local function destination()
+        if petTransit.phase=='EXIT'or petTransit.phase=='RETURN'then return routeDiag.exit end
+        if petTransit.phase=='SAFE'then return routeDiag.safe end
+        return routeDiag.aligned
+    end
+    local function heading(root,goal,hum)
+        local delta=planar(goal-root.Position)
+        if delta.Magnitude<.01 then return nil end
+        local forward=delta.Unit
+        if not npcPosition then return forward,false end
+        local offset=planar(npcPosition-root.Position)local speed=math.max(0,hum.WalkSpeed)
+        local velocity=npcVelocity or Vector3.zero
+        local function clearance(direction)
+            local relative=velocity-direction*speed
+            local n=relative:Dot(relative)
+            local t=n>.01 and math.clamp(-offset:Dot(relative)/n,0,.7)or 0
+            return(offset+relative*t).Magnitude
+        end
+        local direct=clearance(forward)
+        if direct>=routeDiag.radius+3 and offset.Magnitude>=routeDiag.radius then evadeSide=nil return forward,false end
+        local side=Vector3.new(-forward.Z,0,forward.X)
+        local best,bestScore,bestAngle
+        for _,degrees in ipairs({0,45,-45,70,-70,90,-90})do
+            local angle=math.rad(degrees)
+            local direction=forward*math.cos(angle)+side*math.sin(angle)
+            local separation=clearance(direction)
+            local penalty=evadeSide and degrees*evadeSide<0 and 9 or 0
+            local score=math.min(separation,routeDiag.radius+16)*5+math.cos(angle)*14-penalty
+            if not bestScore or score>bestScore then best,bestScore,bestAngle=direction,score,degrees end
+        end
+        if bestAngle~=0 then evadeSide=bestAngle>0 and 1 or -1 end
+        return best,bestAngle~=0
+    end
+    function petTransit.move(dt)
+        if not petTransit.active then return end
+        local hum,root=body()if not hum then return end
+        if petTransit.phase=='RECOVER'then petRun.move(dt)return end
+        if petTransit.phase=='DROPPED'then
+            if not hum.PlatformStand and hum.FloorMaterial~=Enum.Material.Air then brakeEgg(hum,root)end
+            return
+        end
+        if petTransit.releaseAt then brakeEgg(hum,root)return end
+        if hum.Sit or hum.PlatformStand or root.Anchored or hum.WalkSpeed<=0 then return end
+        if petTransit.phase=='EXIT'then
+            local axis=planar(routeDiag.aligned-routeDiag.exit).Unit
+            if planar(root.Position-routeDiag.exit):Dot(axis)>=-10 then
+                phase('BASE','Levando pet à Safe')
+            end
+        end
+        local goal=destination()if not goal then return end
+        local distance=planar(goal-root.Position).Magnitude
+        if distance<=1.3 and math.abs(root.Position.Y-goal.Y)<8 and hum.FloorMaterial~=Enum.Material.Air then
+            brakeEgg(hum,root)
+            if petTransit.phase=='EXIT'then phase('BASE','Levando pet à Safe')
+            elseif petTransit.phase=='RETURN'then
+                petTransit.cancel('Retomando Auto Egg')petRun.carrying=false petRun.collectedName=nil petRun.nextSearch=now
+                setEggActive(true)
+            elseif petTransit.phase=='BASE'and planar(routeDiag.safe-routeDiag.aligned).Magnitude>1 then
+                phase('SAFE','Entrando no ponto exato da Safe')
+            else
+                petTransit.atSafe=petTransit.atSafe or now petRun.state='Safe · aguardando saída do pet da mão'
+                if now-petTransit.atSafe>7 then petTransit.fail('Chegou à Safe mas a posse continua; copie o relatório')end
+            end
+            return
+        end
+        petTransit.atSafe=nil
+        if petTransit.phase=='RETURN'then driveEgg(hum,root,goal,0,dt)return end
+        if now>=nextSteer or not steer then
+            nextSteer=now+.08
+            local avoiding
+            steer,avoiding=heading(root,goal,hum)
+            petTransit.avoiding=avoiding
+        end
+        if not steer then brakeEgg(hum,root)return end
+        if petTransit.avoiding then
+            local step=math.max(8,math.min(30,hum.WalkSpeed*.25))
+            driveEgg(hum,root,root.Position+steer*step,hum.WalkSpeed,dt)
+            petRun.state='Desviando do AKZ · levando pet'
+        else driveEgg(hum,root,goal,0,dt)petRun.state=petTransit.state end
+    end
+    function petTransit.report()
+        local hum,root=avatarBody()
+        local out={'-- TRANSPORTE / AKZ --','Ativo='..tostring(petTransit.active)..' habilitado='..tostring(petTransit.enabled)
+            ..' fase='..petTransit.phase..' estado='..petTransit.state,
+            'Entregas_locais='..petTransit.delivered..' recuperacoes='..petTransit.recoveries..' raio_AKZ='..routeDiag.radius,
+            'Pet='..tostring(petTransit.name)..' posse='..tostring(hum~=nil and owned(hum))
+                ..' distancia_Safe='..(root and string.format('%.1f',safeDistance(root.Position))or 'NA'),
+            'Entrega: posse encerrada por 350ms perto da Safe, personagem vivo e AKZ distante. Nao confirma persistencia no servidor.'}
+        for _,line in ipairs(petTransit.trace)do out[#out+1]=line end return out
+    end
+    function petTransit.close()petTransit.cancel('Fechado')end
 end
 
 -- Diagnóstico do primeiro botão de interface ativado após armar.
@@ -1931,7 +2209,7 @@ do
     function minePrep.tick()
         if heldTool then
             if not eggRun.active or petRun.active or heldTool.Parent~=me.Character
-                or eggRun.target~=heldEgg or now+1e-6>=releaseAt then release()else return end
+                or eggRun.target~=heldEgg or nativeState()==true or now+1e-6>=releaseAt then release()else return end
         end
         if not eggRun.active then minePrep.ready=false return end
         minePrep.ready=false
@@ -1952,9 +2230,17 @@ do
         minePrep.ready=true
         if watchedTool~=tool then
             disconnect()watchedTool=tool
-            watch=tool.Activated:Connect(function()if alive then minePrep.events=minePrep.events+1 end end)
+            watch=tool.Activated:Connect(function()
+                if alive then
+                    minePrep.events=minePrep.events+1
+                    if minePrep.mode=='Auto Swing do jogo'and eggRun.info then eggRun.noteSwing(eggRun.info)end
+                end
+            end)
         end
-        if nativeState()==true then minePrep.ready=false state('Desligue o Auto Swing do jogo')return end
+        if nativeState()==true then
+            minePrep.mode='Auto Swing do jogo'
+            state('Picareta pronta · Auto Swing do jogo')return
+        end
         minePrep.mode='Tool:Activate'
         state('Picareta pronta · '..minePrep.mode)
         if minePrep.mode~='Tool:Activate'or petRun.active or now<nextSwing then return end
@@ -2045,7 +2331,7 @@ eggButton=button('Auto Egg OFF',12,205,128)
 eggStatus=ui('TextLabel',{Text='Desligado',Position=UDim2.fromOffset(148,227),Size=UDim2.fromOffset(152,14),
     BackgroundTransparency=1,TextWrapped=false,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=10},panel)
 function eggRun.toggle()
-    if petRun.active then petRun.setEnabled(false)end
+    if petRun.active or petTransit.active then petRun.setEnabled(false)end
     setEggActive(not eggRun.active)
 end
 connect(eggButton.Activated,eggRun.toggle)
@@ -2224,13 +2510,14 @@ local function showRoute()
     local camera=workspace.CurrentCamera local viewport=camera and camera.ViewportSize
     if viewport then ui('UIScale',{Scale=math.min(1,math.max(.1,(viewport.X-16)/296),math.max(.1,(viewport.Y-32)/306))},modal)end
     ui('UICorner',{CornerRadius=UDim.new(0,10)},modal)
-    local title=ui('TextLabel',{Text='Rota e AKZ · debug',Position=UDim2.fromOffset(8,7),Size=UDim2.fromOffset(280,24),
+    local title=ui('TextLabel',{Text='Rota e AKZ',Position=UDim2.fromOffset(8,7),Size=UDim2.fromOffset(280,24),
         BackgroundTransparency=1,TextColor3=Color3.fromRGB(240,244,255),Font=Enum.Font.GothamBold,TextSize=12},modal)
     local a,b,straight=routeDiag.exit,routeDiag.safe,routeDiag.straight
     local copying=false
     local markExit=button('Saída',8,38,88,modal)local markSafe=button('Safe',104,38,88,modal)
     local align=button('Reto ON',200,38,88,modal)
-    local apply=button('Aplicar',8,78,136,modal)local clear=button('Limpar',152,78,136,modal)
+    local apply=button('Aplicar',8,78,88,modal)local clear=button('Limpar',200,78,88,modal)
+    local deliver=button('Entrega ON',104,78,88,modal)deliver.TextSize=11
     local record=button('Gravar 90 s',8,118,136,modal)local npc=button('AKZ OFF',152,118,136,modal)
     local text=ui('TextBox',{Text='',TextWrapped=true,MultiLine=true,ClearTextOnFocus=false,TextEditable=false,
         Position=UDim2.fromOffset(8,158),Size=UDim2.fromOffset(280,90),BackgroundColor3=Color3.fromRGB(25,29,40),
@@ -2244,6 +2531,7 @@ local function showRoute()
         align.Text=straight and 'Reto ON'or 'Reto OFF'
         record.Text=routeDiag.recording and 'Parar gravação'or 'Gravar 90 s'
         npc.Text=routeDiag.enabled and 'AKZ ON'or 'AKZ OFF'
+        deliver.Text=petTransit.enabled and 'Entrega ON'or 'Entrega OFF'
         if not copying then
             text.Text='Saída: '..fmt(a)..'\nSafe: '..fmt(b)..'\nSafe reta: '..fmt(routeDiag.aligned)
                 ..'\nAKZ: '..(routeDiag.npc and path(routeDiag.npc)or 'não encontrado')..'\n'..routeDiag.state
@@ -2261,6 +2549,7 @@ local function showRoute()
     wire(clear.Activated,function()routeDiag.clear()a=nil b=nil title.Text='Pontos limpos'refresh()end)
     wire(record.Activated,function()routeDiag.record()refresh()end)
     wire(npc.Activated,function()routeDiag.setEnabled(not routeDiag.enabled)refresh()end)
+    wire(deliver.Activated,function()petTransit.setEnabled(not petTransit.enabled)refresh()end)
     wire(copy.Activated,function()
         local content=routeDiag.report()
         local ok=false if type(setclipboard)=='function'then ok=pcall(setclipboard,content)end
@@ -2427,6 +2716,7 @@ local function close()
     auto2x.close()
     minePrep.close()
     eggFloat.close()
+    petTransit.close()
     routeDiag.close()
     alive=false
     for _,c in ipairs(links)do c:Disconnect()end
@@ -2444,6 +2734,8 @@ connect(Run.Heartbeat,function(dt)
     eggFloat.tick()
     local okRoute,errRoute=safe(routeDiag.tick)
     if not okRoute then routeDiag.recording=false routeDiag.state='Erro: '..clean(errRoute)end
+    local okTransit,errTransit=safe(petTransit.tick)
+    if not okTransit then petTransit.fail('Erro no transporte: '..clean(errTransit))end
     tickNotices()
     local okPet=safe(petRun.tick)
     if not okPet then petRun.setEnabled(false)petRun.state='Erro · veja relatório'end
