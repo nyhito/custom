@@ -1,10 +1,9 @@
--- V21 | PETS POR VALOR | BUILD V21-20261216-A
--- Pets por Valor v21 | Entrega e retorno, recuperação do mesmo pet, evasão AKZ, halo 40 e aviso sonoro.
+-- V24 | PETS POR VALOR | BUILD V24-20261216-A
+-- Pets por Valor v24 | Deslizamento natural e retomada automática da picareta.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V21"
-local BUILD = "V21-20261216-A"
-print("[Pets por Valor] " .. VERSION .. " | " .. BUILD .. " | INICIANDO")
+local VERSION = "V24"
+local BUILD = "V24-20261216-A"
 local request = ...
 local Players = game:GetService("Players")
 local Run = game:GetService("RunService")
@@ -12,8 +11,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV21"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18','PetsPorValorV19','PetsPorValorV20',ID})do
+local ID = "PetsPorValorV24"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18','PetsPorValorV19','PetsPorValorV20','PetsPorValorV21','PetsPorValorV22','PetsPorValorV23',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -35,7 +34,9 @@ local clickOwner
 local roots, records, markers, links = {}, {}, {}, {}
 local now, elapsed, cursor, shownCount = 0, 0, 1, 0
 local lines, omitted, errors, expires = {}, 0, 0, 0
-local status, popup, reportBox
+local status={Text=''}
+local close,serverGuard
+local hub={controls={},labels={},last={},loaded=false,muting=false}
 
 local function ui(class, props, parent)
     local obj = Instance.new(class)
@@ -45,17 +46,8 @@ local function ui(class, props, parent)
 end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
-local badge = ui("TextLabel",{
-    Name="VersaoV21",AnchorPoint=Vector2.new(0.5,0),Position=UDim2.new(0.5,0,0,72),
-    Size=UDim2.new(0.9,0,0,36),BorderSizePixel=0,
-    BackgroundColor3=Color3.fromRGB(18,21,30),BackgroundTransparency=0.1,
-    Text="PETS POR VALOR "..VERSION.." | "..BUILD,TextSize=14,
-    Font=Enum.Font.GothamBold,TextColor3=Color3.fromRGB(158,238,193),
-    Active=false,
-},gui)
-task.delay(6,function()if badge.Parent then badge:Destroy()end end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV21_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV24_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -410,7 +402,7 @@ local eggButton,eggStatus,petRun,minePrep,galaxyFence,petPickup,eggFloat,routeDi
 local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
-local EGG_BIND='PetsAutoEggV21_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV24_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -432,10 +424,30 @@ local function galaxyEgg(root)
     local source=root:GetAttribute('ContentSource')
     return type(source)=='string'and source:lower():find('.galaxy eggs.',1,true)~=nil
 end
+local function allowedFarmEgg(root)
+    local allowed=false
+    local function identify(value,sourcePath)
+        if type(value)~='string'then return 0 end
+        if sourcePath then value=value:match('([^%.]+)$')or value end
+        local key=normalize(value:gsub('^%s*%d+%s*:%s*','')):gsub(' ','')
+        if key:find('blackhole',1,true)then return -1 end
+        return(key=='sunegg'or key=='starryegg'or key=='staregg')and 1 or 0
+    end
+    local kind=identify(root.Name)
+    if kind<0 then return false end
+    allowed=kind>0
+    for _,attribute in ipairs({'EggType','DisplayName','SourceAssetName','ContentSource'})do
+        kind=identify(root:GetAttribute(attribute),attribute=='ContentSource')
+        if kind<0 then return false end
+        allowed=allowed or kind>0
+    end
+    return allowed
+end
 local function eggInfo(root)
     local folder=eggFolder()
     if not folder or not root.Parent or not root:IsDescendantOf(folder)then return {done=true,reason='removido_local'}end
     if not galaxyEgg(root)then return {done=true,reason='fora_Galaxy'}end
+    if not allowedFarmEgg(root)then return {done=true,reason='tipo_ignorado_so_Sun_Star'}end
     local cf,size=compact(root)
     if not cf then return {done=true,reason='sem_corpo_local'}end
     if not isEgg(root) and root:GetAttribute('IsEgg')~=true then return {done=true,reason='transformado_local'}end
@@ -501,13 +513,13 @@ local function eggGeometry(info,position,adaptive)
     local point=info.cf:PointToWorldSpace(Vector3.new(x,0,z)+direction*standoff)
     return gap>=minGap and gap<=standoff+(inset>0 and .7 or .2)and vertical,point,gap,vertical,minGap,standoff
 end
-local function releaseEggRoute()
+local function releaseEggRoute(keepInput)
     eggRun.token=eggRun.token+1
     local r=eggRun.route
     eggRun.route=nil
     if not r then return end
     if r.blocked then r.blocked:Disconnect()end
-    if r.walking and r.hum.Parent then r.hum:Move(Vector3.zero,false)end
+    if not keepInput and r.walking and r.hum.Parent then r.hum:Move(Vector3.zero,false)end
     if r.path and not r.pending then r.path:Destroy()end
 end
 local function planar(vector)return Vector3.new(vector.X,0,vector.Z)end
@@ -572,21 +584,39 @@ end
 function eggRun.checkReach(info)
     local reach=eggRun.reach
     if not reach or reach.target~=info.root then return end
-    if reach.health~=info.health then
-        reach.health=info.health reach.swings=0 reach.started=nil reach.nativeStarted=nil
+    local elapsed=math.clamp(now-(reach.checkedAt or now),0,.2)
+    reach.checkedAt=now
+    local damaged=type(info.health)=='number'and(type(reach.health)~='number'or info.health<reach.health)
+    reach.health=info.health
+    if damaged then
+        reach.swings=0 reach.started=nil reach.nativeStarted=nil reach.idle=0 reach.recovered=nil
         return
     end
     local native=minePrep.mode=='Auto Swing do jogo'
-    if native and eggRun.parked then reach.nativeStarted=reach.nativeStarted or now else reach.nativeStarted=nil end
+    local trying=eggRun.parked and minePrep.ready and(minePrep.canRetry()or reach.started~=nil)
+    if not trying then reach.nativeStarted=nil return end
+    reach.idle=(reach.idle or 0)+elapsed
+    if native then reach.nativeStarted=reach.nativeStarted or now else reach.nativeStarted=nil end
+    if native and reach.idle>=1.4 then
+        minePrep.forceTarget=info.root
+        eggLog('SWING_RETOMADA '..info.root.Name)
+    end
+    if reach.idle>=(type(info.health)=='number'and 12 or 45)then return 'sem_progresso_de_mineracao' end
+    if reach.idle>=4.5 and not reach.recovered then
+        reach.recovered=true minePrep.retry(info.root)
+        eggLog('SWING_REEQUIPAR '..info.root.Name)
+        return
+    end
     local attempted=native and reach.nativeStarted and now-reach.nativeStarted>=1.4
         or(not native and reach.swings>=3 and reach.started and now-reach.started>=1.1)
     -- Anéis decorativos ampliam a caixa. Só aproxima após tentativas reais sem queda de HP.
-    if type(info.health)~='number'or math.max(info.size.X,info.size.Z)<12
-        or not eggRun.parked or not minePrep.ready or not attempted then return end
+    if type(info.health)~='number'or not attempted then return end
+    local wide=math.max(info.size.X,info.size.Z)>=12
+    if not wide and reach.idle<2.8 then return end
     reach.swings=0 reach.started=nil reach.nativeStarted=nil
     local limit=math.max(info.size.X,info.size.Z)/2+EGG_STANDOFF
     local before=reach.inset
-    reach.inset=math.min(limit,before+math.clamp((limit-before)*.5,6,24))
+    reach.inset=math.min(limit,before+(wide and math.clamp((limit-before)*.5,6,24)or 1.5))
     if reach.inset<=before+.01 then
         if not reach.centerLogged then eggLog('EGG_SEM_DANO '..info.root.Name..' centro_alcancado')reach.centerLogged=true end
         return
@@ -597,17 +627,31 @@ function eggRun.checkReach(info)
     eggLog(string.format('EGG_APROXIMAR %s avanco=%.1f recuo_anel=%.1f HP=%s',
         info.root.Name,reach.inset-before,reach.inset,tostring(info.health)))
 end
-local function driveEgg(hum,root,point,cornerSpeed,dt)
+local function driveEgg(hum,root,point,cornerSpeed,dt,glide)
     local offset=planar(point-root.Position)
     local distance=offset.Magnitude
     if distance<.05 then brakeEgg(hum,root)return end
     local heading=offset.Unit
-    local topSpeed=math.max(0,hum.WalkSpeed)
+    local velocity=root.AssemblyLinearVelocity
+    local horizontal=planar(velocity)
+    local actualSpeed=horizontal.Magnitude
+    local arrivalDistance=math.max(7,actualSpeed*math.max(dt,1/120)*2+2)
+    if glide and distance>arrivalDistance then
+        -- Preserva a velocidade real; corrige só o rumo quando o gelo carrega para o lado.
+        hum:Move(heading,false)
+        if hum.FloorMaterial~=Enum.Material.Air and actualSpeed>.1 and horizontal.Unit:Dot(heading)<.995 then
+            local motion=heading*actualSpeed
+            if galaxyFence and galaxyFence.enforced()then motion=galaxyFence.limit(root.Position,motion,dt)end
+            root.AssemblyLinearVelocity=Vector3.new(motion.X,velocity.Y,motion.Z)
+        end
+        restoreEggFacing()
+        return
+    end
+    local topSpeed=math.max(0,hum.WalkSpeed,glide and actualSpeed or 0)
     local deceleration=math.max(60,topSpeed*8)
     local desired=math.min(topSpeed,math.sqrt(cornerSpeed*cornerSpeed+2*deceleration*math.max(0,distance-.08)))
     -- Evita passar do ponto em um frame quando o personagem está muito rápido.
     desired=math.min(desired,distance/math.max(dt*1.35,.035))
-    local velocity=root.AssemblyLinearVelocity
     local forward=math.max(0,planar(velocity):Dot(heading))
     local speed=math.min(desired,forward+math.max(40,topSpeed*5)*dt)
     local motion=heading*speed
@@ -657,7 +701,7 @@ local function setEggActive(value)
     eggRun.active=value
     if minePrep then minePrep.reset(value)end
     local hum,root=avatarBody()
-    if hum and root then brakeEgg(hum,root)end
+    if not value and hum and root then brakeEgg(hum,root)end
     releaseEggPark()
     restoreEggFacing()
     disconnectEggWatch()
@@ -668,17 +712,17 @@ local function setEggActive(value)
     if eggFloat then eggFloat.cancelTap()eggFloat.refresh()end
     eggLog('AUTO_EGG '..tostring(value))
 end
-local function finishEgg(reason,cooldown)
+local function finishEgg(reason,cooldown,coast)
     local target=eggRun.target
     local hum,root=avatarBody()
-    if hum and root then brakeEgg(hum,root)end
+    if not coast and hum and root then brakeEgg(hum,root)end
     releaseEggPark()
     disconnectEggWatch()
     if target then
         eggLog('EGG_FIM '..target.Name..' motivo='..reason)
         eggRun.skips[target]=now+(cooldown or 5)
     end
-    releaseEggRoute()
+    releaseEggRoute(coast)
     eggRun.target=nil eggRun.info=nil eggRun.reach=nil eggRun.nextSearch=now eggRun.attempts=0
 end
 local function selectEgg(root)
@@ -686,7 +730,7 @@ local function selectEgg(root)
     if not folder then eggRun.state='Aguardando Realegg' return end
     local candidates={}
     for _,obj in ipairs(folder:GetChildren())do
-        if (obj:IsA('Model')or obj:IsA('BasePart'))and isEgg(obj)and galaxyEgg(obj)
+        if (obj:IsA('Model')or obj:IsA('BasePart'))and isEgg(obj)and galaxyEgg(obj)and allowedFarmEgg(obj)
             and (not eggRun.skips[obj]or eggRun.skips[obj]<=now)then
             local cf=compact(obj)
             if cf and galaxyFence.ready and galaxyFence.allowed(cf.Position)then candidates[#candidates+1]={root=obj,d=(cf.Position-root.Position).Magnitude}end
@@ -706,11 +750,10 @@ local function selectEgg(root)
             return
         end
     end
-    eggRun.state='Sem ovo da Galaxy disponível'
+    eggRun.state='Sem Sun/Star disponível na Galaxy'
 end
 local function planEggPath(hum,root,info)
-    releaseEggRoute()
-    brakeEgg(hum,root)
+    releaseEggRoute(true)
     eggRun.attempts=(eggRun.attempts or 0)+1
     local _,point=eggGeometry(info,root.Position,true)
     if not galaxyFence.allowed(point)then finishEgg('aproximacao_fora_Galaxy',15)return end
@@ -726,6 +769,17 @@ local function planEggPath(hum,root,info)
     local r={hum=hum,root=root,target=eggRun.target,origin=root.Position,pending=true,started=now,best=math.huge,stalled=0,index=2}
     local token=eggRun.token
     eggRun.route=r eggRun.state='Calculando rota'
+    local clear,hit=pcall(function()
+        local params=RaycastParams.new()params.FilterType=Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances={me.Character,info.root,effects}
+        pcall(function()params.RespectCanCollide=true end)
+        return workspace:Raycast(root.Position,Vector3.new(goal.X,root.Position.Y,goal.Z)-root.Position,params)
+    end)
+    if clear and not hit then
+        r.pending=false r.direct=true
+        r.points={{Position=root.Position,Action=Enum.PathWaypointAction.Walk},{Position=goal,Action=Enum.PathWaypointAction.Walk}}
+        eggRun.state='Indo ao ovo'return
+    end
     task.defer(function()
         local ok,points=pcall(function()
             r.path=Paths:CreatePath({AgentRadius=2,AgentHeight=5,WaypointSpacing=4,
@@ -739,7 +793,9 @@ local function planEggPath(hum,root,info)
             return
         end
         if not ok or not points or #points<2 then r.failed='sem_rota' return end
-        if planar(root.Position-r.origin).Magnitude>4 then r.failed='origem_mudou' return end
+        local drift=planar(root.Position-r.origin).Magnitude
+        local tolerance=math.max(12,planar(root.AssemblyLinearVelocity).Magnitude*.5)
+        if drift>tolerance then r.failed='origem_mudou' return end
         for i=2,#points do if not galaxyFence.allowed(points[i].Position)then r.failed='rota_sai_Galaxy'return end end
         r.points=points
         r.blocked=r.path.Blocked:Connect(function(index)
@@ -778,7 +834,7 @@ local function tickEgg()
     if eggRun.refreshWatch then watchEggTarget(eggRun.target)end
     local info=eggInfo(eggRun.target)
     if info.done then
-        finishEgg(info.reason)
+        finishEgg(info.reason,nil,true)
         selectEgg(root)
         if not eggRun.target then return end
         info=eggRun.info
@@ -788,7 +844,13 @@ local function tickEgg()
         eggLog('EGG_VIDA '..eggRun.target.Name..'='..tostring(info.health))
     end
     eggRun.info=info
-    eggRun.checkReach(info)
+    local stuck=eggRun.checkReach(info)
+    if stuck then
+        minePrep.pause()finishEgg(stuck,30)
+        selectEgg(root)
+        if not eggRun.target then return end
+        info=eggRun.info
+    end
     if parkableEgg(hum,root,info)then
         parkEgg(hum,root,info)return
     end
@@ -817,7 +879,10 @@ local function moveEgg(dt)
     if recovery and not hum.Sit and not hum.PlatformStand and not root.Anchored then
         releaseEggPark()driveEgg(hum,root,recovery,0,dt)eggRun.state='Voltando para Galaxy'return
     end
-    if minePrep and not minePrep.ready then brakeEgg(hum,root)return end
+    if minePrep and not minePrep.ready then
+        if eggRun.parked then brakeEgg(hum,root)else hum:Move(Vector3.zero,false)restoreEggFacing()end
+        return
+    end
     if not eggRun.target or not eggRun.target:IsDescendantOf(workspace)then
         brakeEgg(hum,root)restoreEggFacing()return
     end
@@ -830,7 +895,7 @@ local function moveEgg(dt)
     releaseEggPark()
     local r=eggRun.route
     if not r or r.pending or r.failed or not r.points or hum~=r.hum or root~=r.root then
-        brakeEgg(hum,root)return
+        hum:Move(Vector3.zero,false)restoreEggFacing()return
     end
     local point=r.points[r.index]
     if not point then r.failed='fim_rota'brakeEgg(hum,root)return end
@@ -868,7 +933,7 @@ local function moveEgg(dt)
         end
     end
     r.walking=true
-    driveEgg(hum,root,point.Position,cornerSpeed,dt)
+    driveEgg(hum,root,point.Position,cornerSpeed,dt,r.index==#r.points)
 end
 Run:BindToRenderStep(EGG_BIND,Enum.RenderPriority.Character.Value+1,function(dt)
     if not alive then return end
@@ -918,7 +983,9 @@ do
         if not hum or root.Anchored or hum.Sit or hum.PlatformStand then return end
         local velocity=root.AssemblyLinearVelocity
         local safe=galaxyFence.limit(root.Position,planar(velocity),dt)
-        root.AssemblyLinearVelocity=Vector3.new(safe.X,velocity.Y,safe.Z)
+        if math.abs(safe.X-velocity.X)+math.abs(safe.Z-velocity.Z)>.001 then
+            root.AssemblyLinearVelocity=Vector3.new(safe.X,velocity.Y,safe.Z)
+        end
     end
     function galaxyFence.recovery(position)
         if not galaxyFence.ready or galaxyFence.distance(position)>=galaxyFence.margin-.01 then return end
@@ -1784,7 +1851,7 @@ do
                 phase('SAFE','Entrando no ponto exato da Safe')
             else
                 petTransit.atSafe=petTransit.atSafe or now petRun.state='Safe · aguardando saída do pet da mão'
-                if now-petTransit.atSafe>7 then petTransit.fail('Chegou à Safe mas a posse continua; copie o relatório')end
+                if now-petTransit.atSafe>7 then petTransit.fail('Chegou à Safe mas a posse continua; confira o ponto da Safe')end
             end
             return
         end
@@ -1816,163 +1883,9 @@ do
     function petTransit.close()petTransit.cancel('Fechado')end
 end
 
--- Diagnóstico do primeiro botão de interface ativado após armar.
--- Eventos comuns de GUI e de toque. Não executa callbacks, remotes ou cliques artificiais.
-local speedButton,speedStatus,auto2x
-local speed={armed=false,serial=0,listeners={},captured=nil,pending=nil,watched={}}
-local SPEED_SAMPLES={.1,.5,1,2}
+local auto2x
 local function speedOwn(obj)
-    return obj==gui or obj:IsDescendantOf(gui)
-end
-local function speedVisible(obj)
-    local node=obj
-    while node and node~=playerGui do
-        if node:IsA('GuiObject')and not node.Visible then return false end
-        if node:IsA('LayerCollector')and not node.Enabled then return false end
-        node=node.Parent
-    end
-    return node==playerGui
-end
-local function speedSnapshot(obj)
-    local out={}
-    local function add(k,v)out[#out+1]=k..'='..clean(v)end
-    local ok=pcall(function()
-        add('Caminho',path(obj))add('Classe',obj.ClassName)
-        add('Parent',obj.Parent and path(obj.Parent)or 'nil')
-        add('Visivel_logico',speedVisible(obj))
-        if obj:IsA('GuiObject')then
-            add('Visible',obj.Visible)add('Active',obj.Active)
-            add('Posicao',string.format('%.1f,%.1f',obj.AbsolutePosition.X,obj.AbsolutePosition.Y))
-            add('Tamanho',string.format('%.1f,%.1f',obj.AbsoluteSize.X,obj.AbsoluteSize.Y))
-        end
-        if obj:IsA('TextButton')or obj:IsA('TextLabel')then add('Texto',obj.Text)end
-        if obj:IsA('ImageButton')or obj:IsA('ImageLabel')then add('Imagem',obj.Image)end
-        if obj:IsA('GuiButton')then add('AutoButtonColor',obj.AutoButtonColor)add('Modal',obj.Modal)end
-        local parent=obj.Parent
-        for _=1,3 do
-            if not parent or parent==playerGui then break end
-            add('Ancestral',parent.ClassName..' '..path(parent))
-            parent=parent.Parent
-        end
-        local descendants=obj:GetDescendants()
-        local count=0
-        for _,node in ipairs(descendants)do
-            if node:IsA('TextLabel')or node:IsA('TextButton')then
-                add('Etiqueta',path(node)..' '..node.Text)
-                count=count+1 if count>=8 then break end
-            end
-        end
-    end)
-    if not ok then add('Leitura','objeto removido ou dado indisponivel')end
-    return out
-end
-local function speedDetach()
-    for _,c in ipairs(speed.listeners)do c:Disconnect()end
-    speed.listeners={}speed.watched={}
-end
-local function speedListen(signal,callback)
-    speed.listeners[#speed.listeners+1]=signal:Connect(callback)
-end
-local function speedFinish(obj,source,input,count,before,initialPath)
-    if not alive or not speed.armed or speedOwn(obj)then return end
-    speed.armed=false
-    speedDetach()
-    speed.captured={object=obj,path=initialPath or path(obj),source=source,input=tostring(input),clickCount=count,
-        time=now,before=before or speedSnapshot(obj),samples={},nextSample=1}
-    speed.pending=nil
-    if speedButton then speedButton.Text='Gravar 2x'end
-    if speedStatus then speedStatus.Text='Capturado · aguarde 2 s'end
-end
-local function speedWatch(obj)
-    if not speed.armed or speed.watched[obj]or speedOwn(obj)or not obj:IsA('GuiButton')then return end
-    speed.watched[obj]=true
-    speedListen(obj.Activated,function(input,count)
-        if not speed.armed then return end
-        local pending=speed.pending
-        local before=pending and pending.object==obj and pending.before
-        local initialPath=pending and pending.object==obj and pending.path
-        speedFinish(obj,'GuiButton.Activated',input and input.UserInputType or 'NA',count,before,initialPath)
-    end)
-end
-local function speedHits(position)
-    local ok,hits=pcall(function()return playerGui:GetGuiObjectsAtPosition(position.X,position.Y)end)
-    if not ok then return end
-    -- Nunca escolhe um botão do jogo que esteja por baixo do nosso painel.
-    for _,obj in ipairs(hits)do if speedOwn(obj)then return end end
-    local fallback
-    for _,obj in ipairs(hits)do
-        if speedVisible(obj)then
-            local button=obj:IsA('GuiButton')and obj or obj:FindFirstAncestorWhichIsA('GuiButton')
-            if button and not speedOwn(button)then return button end
-            if not fallback and obj:IsA('GuiObject')and obj.Active then fallback=obj end
-        end
-    end
-    return fallback
-end
-local function armSpeed()
-    if auto2x then auto2x.pause()end
-    if minePrep then minePrep.pause()end
-    if speed.armed then
-        speed.armed=false speed.pending=nil speed.serial=speed.serial+1 speedDetach()
-        speedButton.Text='Gravar 2x'speedStatus.Text='Cancelado'
-        return
-    end
-    speedDetach()speed.serial=speed.serial+1
-    speed.armed=true speed.captured=nil speed.pending=nil
-    speedButton.Text='Cancelar 2x'speedStatus.Text='Toque no 2x do jogo'
-    speedListen(playerGui.DescendantAdded,speedWatch)
-    speedListen(UIS.InputBegan,function(input)
-        if not speed.armed then return end
-        if input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
-        local hit=speedHits(input.Position)
-        if not hit then return end
-        speed.pending={input=input,object=hit,start=input.Position,path=path(hit),before=speedSnapshot(hit)}
-    end)
-    speedListen(UIS.InputEnded,function(input)
-        local pending=speed.pending
-        if not speed.armed or not pending or pending.input~=input then return end
-        local delta=input.Position-pending.start
-        if Vector2.new(delta.X,delta.Y).Magnitude>12 then speed.pending=nil return end
-        local serial=speed.serial
-        -- Dá prioridade ao Activated normal. O fallback registra apenas o toque observado.
-        task.defer(function()
-            if alive and speed.armed and speed.serial==serial and speed.pending==pending then
-                speedFinish(pending.object,'Toque observado; Activated nao confirmado',input.UserInputType,nil,pending.before,pending.path)
-            end
-        end)
-    end)
-    for _,obj in ipairs(playerGui:GetDescendants())do speedWatch(obj)end
-end
-local function tickSpeed()
-    local capture=speed.captured
-    if not capture then return end
-    local age=now-capture.time
-    while capture.nextSample<=#SPEED_SAMPLES and age>=SPEED_SAMPLES[capture.nextSample]do
-        local offset=SPEED_SAMPLES[capture.nextSample]
-        capture.samples[#capture.samples+1]={offset=offset,rows=speedSnapshot(capture.object)}
-        capture.nextSample=capture.nextSample+1
-    end
-    if speedStatus and capture.nextSample>#SPEED_SAMPLES then speedStatus.Text='Pronto · abra Relatorio'end
-end
-local function speedReport()
-    local out={'-- SPEED 2X | PRIMEIRO CLIQUE --',
-        'A leitura usa apenas UI local. Uma ativacao ou mudanca visual nao confirma o bonus no servidor.',
-        'O gravador apenas observa. Teste 2x separado usa a API publica de entrada, quando disponivel.'}
-    local c=speed.captured
-    if not c then
-        out[#out+1]=speed.armed and 'ARMADO aguardando primeiro botao fora do GUI' or 'Nenhum clique capturado'
-        return out
-    end
-    out[#out+1]='CLIQUE_UNICO caminho='..c.path
-    out[#out+1]='Fonte='..c.source..' entrada='..c.input..' contagem_nativa='..tostring(c.clickCount)
-    out[#out+1]='-- LEITURA NO TOQUE / ATIVACAO --'
-    for _,row in ipairs(c.before)do out[#out+1]=row end
-    for _,sample in ipairs(c.samples)do
-        out[#out+1]=string.format('-- DEPOIS +%.1fs --',sample.offset)
-        for _,row in ipairs(sample.rows)do out[#out+1]=row end
-    end
-    if c.nextSample<=#SPEED_SAMPLES then out[#out+1]='Coleta posterior ainda em andamento; aguarde 2 segundos e reabra.'end
-    return out
+    return obj==gui or obj:IsDescendantOf(gui)or(hub.root and(obj==hub.root or obj:IsDescendantOf(hub.root)))
 end
 
 -- Detector do botão conhecido. Entrada somente pela API pública VirtualInput.
@@ -2041,6 +1954,7 @@ do
                             if adjusted.X<0 or adjusted.Y<0 or adjusted.X>=viewport.X or adjusted.Y>=viewport.Y then
                                 return nil,'Clique ajustado fora da tela'
                             end
+                            if hub.covers and(hub.covers(p)or hub.covers(adjusted))then return nil,'Interface cobre o ×2'end
                             return adjusted
                         end
                         if visible(hit)and speedOwn(hit)then return nil,'GUI do script cobre o botão'end
@@ -2088,13 +2002,14 @@ do
         if auto2x.button then auto2x.button.Text=value and '2x TESTE ON'or '2x OFF'end
         if not value then say('Desligado')return end
         local ok,result=pcall(function()return UIS:CreateVirtualInput()end)
-        if ok and result then virtual=result availability='API de teste disponível'
-        else availability='Clique indisponível neste cliente'end
+        if ok and result then virtual=result availability='Pronto'
+        else availability='Indisponível neste aparelho'end
         say(availability)
     end
     function auto2x.tick()
         local button=auto2x.enabled and findButton()or nil
-        local paused=speed.armed or(popup and popup.Parent)
+        local paused=false
+        pcall(function()paused=UIS:GetFocusedTextBox()~=nil end)
         if heldPoint then
             if not auto2x.enabled or button~=target or not visible(target)or paused or now+1e-6>=releaseAt then
                 releaseHeld()
@@ -2127,11 +2042,11 @@ do
         end
         visibleAt=visibleAt or now
         if not virtual then say('×2 detectado · clique indisponível')return end
-        if paused then visibleAt=nil say('×2 detectado · diagnóstico aberto')return end
+        if paused then visibleAt=nil say('Editando texto')return end
         if now-visibleAt+1e-6<APPEAR_DELAY then say('Aguardando botão aparecer')return end
         if now+1e-6<(nextAttemptAt or 0)then say('Aguardando próximo clique')return end
         local p,reason=point(target)
-        if not p then say(reason)return end
+        if not p then nextAttemptAt=now+.12 say(reason)return end
         -- Pressiona por 80 ms. Repete após a pausa enquanto o mesmo botão permanecer visível.
         auto2x.attempts=auto2x.attempts+1 auto2x.lastPoint=p
         clickOwner='2x'
@@ -2167,7 +2082,7 @@ end
 -- Auto Swing próprio pela ativação normal da Tool, validada no teste do usuário.
 minePrep={ready=false,state='Desligado',equips=0,activations=0,events=0,trace={}}
 do
-    local nextEquip,nextSwing=0,0
+    local nextEquip,nextSwing,reEquipAt=0,0,0
     local heldTool,heldEgg,releaseAt,watchedTool,watch
     local function state(text)
         if minePrep.state==text then return end minePrep.state=text
@@ -2184,6 +2099,7 @@ do
     end
     function minePrep.reset(active)
         release()disconnect()minePrep.ready=false nextEquip=now nextSwing=now
+        minePrep.forceTarget=nil reEquipAt=0
         minePrep.toolName=nil state(active and 'Preparando picareta'or 'Desligado')
     end
     function minePrep.pause()release()nextSwing=now+.2 end
@@ -2206,15 +2122,33 @@ do
         local main=playerGui:FindFirstChild('MainUI')local button=main and main:FindFirstChild('AutoSwing')
         if button then return button:GetAttribute('AutoSwingEnabled')end
     end
+    function minePrep.canRetry()
+        return watchedTool~=nil and watchedTool.Parent==me.Character and watchedTool.Enabled==true
+    end
+    function minePrep.retry(target)
+        release()nextSwing=now+.2
+        local hum=avatarBody()
+        if not hum or eggRun.target~=target then return end
+        minePrep.ready=false reEquipAt=now+.15 nextEquip=reEquipAt
+        local ok=pcall(function()hum:UnequipTools()end)
+        if not ok then
+            local tool=pickaxe(me.Character)
+            if tool then pcall(function()hum:EquipTool(tool)end)end
+        end
+        state('Retomando picareta')
+    end
     function minePrep.tick()
         if heldTool then
             if not eggRun.active or petRun.active or heldTool.Parent~=me.Character
-                or eggRun.target~=heldEgg or nativeState()==true or now+1e-6>=releaseAt then release()else return end
+                or eggRun.target~=heldEgg or(heldEgg and not allowedFarmEgg(heldEgg))
+                or(nativeState()==true and minePrep.forceTarget~=heldEgg)or now+1e-6>=releaseAt then release()else return end
         end
         if not eggRun.active then minePrep.ready=false return end
         minePrep.ready=false
         local hum,root=avatarBody()
         if not hum then release()disconnect()state('Aguardando personagem')return end
+        if now<reEquipAt then state('Retomando picareta')return end
+        if minePrep.forceTarget~=eggRun.target then minePrep.forceTarget=nil end
         local tool=pickaxe(me.Character)
         if not tool then state('Aguardando picareta no inventário')return end
         minePrep.toolName=tool.Name
@@ -2237,16 +2171,16 @@ do
                 end
             end)
         end
-        if nativeState()==true then
+        if nativeState()==true and not(minePrep.forceTarget and minePrep.forceTarget==eggRun.target)then
             minePrep.mode='Auto Swing do jogo'
             state('Picareta pronta · Auto Swing do jogo')return
         end
-        minePrep.mode='Tool:Activate'
+        minePrep.mode=minePrep.forceTarget and 'Tool:Activate (retomada)'or 'Tool:Activate'
         state('Picareta pronta · '..minePrep.mode)
-        if minePrep.mode~='Tool:Activate'or petRun.active or now<nextSwing then return end
+        if petRun.active or now<nextSwing then return end
         if not galaxyFence.ready or not galaxyFence.allowed(root.Position)then return end
         local info=eggRun.info
-        if not info or info.root~=eggRun.target or info.done or not info.root:IsDescendantOf(workspace)then return end
+        if not info or info.root~=eggRun.target or info.done or not info.root:IsDescendantOf(workspace)or not allowedFarmEgg(info.root)then return end
         local near=eggGeometry(info,root.Position,true)
         if not near or not tool.Enabled then return end
         nextSwing=now+.35 heldTool=tool heldEgg=eggRun.target releaseAt=now+.08
@@ -2276,10 +2210,10 @@ local function report()
         '-- ULTIMA LEITURA PERTO / INTERACAO --'}
     for _,line in ipairs(nearSnapshot)do result[#result+1]=line end
     result[#result+1]='-- AUTO EGG | GALAXY ZoneIndex=9 --'
+    result[#result+1]='Tipos=SunEgg/StarryEgg/StarEgg; BlackHoleEgg=ignorado'
     result[#result+1]='Ativo='..tostring(eggRun.active)..' freando='..tostring(eggRun.parked~=nil)..' estado='..eggRun.state
-    result[#result+1]='Aproximacao_adaptativa='..string.format('%.1f',eggRun.reach and eggRun.reach.inset or 0)..' studs; so apos golpes sem queda de HP em ovos largos.'
+    result[#result+1]='Aproximacao_adaptativa='..string.format('%.1f',eggRun.reach and eggRun.reach.inset or 0)..' studs; so apos tentativas sem queda de HP. Retomada e troca de alvo se travar.'
     for _,line in ipairs(eggRun.trace)do result[#result+1]=line end
-    for _,row in ipairs(speedReport())do result[#result+1]=row end
     for _,row in ipairs(auto2x.report())do result[#result+1]=row end
     for _,row in ipairs(petRun.report())do result[#result+1]=row end
     for _,row in ipairs(minePrep.report())do result[#result+1]=row end
@@ -2290,58 +2224,16 @@ local function report()
     for _,line in ipairs(lines)do result[#result+1]=line end
     return table.concat(result,"\n")
 end
-local panel=ui("Frame",{Name="Painel",AnchorPoint=Vector2.new(0.5,1),Position=UDim2.new(0.5,0,1,-104),
-    Size=UDim2.fromOffset(312,384),BackgroundColor3=Color3.fromRGB(18,21,30),BorderSizePixel=0},gui)
-ui("UICorner",{CornerRadius=UDim.new(0,12)},panel)
-local title=ui("TextLabel",{Text="Pets por Valor · "..VERSION,Position=UDim2.fromOffset(12,6),Size=UDim2.fromOffset(240,28),
-    BackgroundTransparency=1,TextColor3=Color3.fromRGB(240,244,255),Font=Enum.Font.GothamBold,TextSize=16,
-    TextXAlignment=Enum.TextXAlignment.Left,Active=true},panel)
-local function button(text,x,y,width,parent)
-    local obj=ui("TextButton",{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(width,32),
-        BackgroundColor3=Color3.fromRGB(43,51,71),BorderSizePixel=0,Font=Enum.Font.GothamMedium,
-        TextSize=13,TextColor3=Color3.fromRGB(242,246,255)},parent or panel)
-    ui("UICorner",{CornerRadius=UDim.new(0,7)},obj)
-    return obj
-end
-local closeButton=button('×',270,6,30)
-local espButton=button('ESP ON',12,43,88)
-local capture=button('Gravar 45 s',108,43,92)
-local reportButton=button('Relatório',208,43,92)
-ui('TextLabel',{Text='Mín. T/s',Position=UDim2.fromOffset(12,86),Size=UDim2.fromOffset(74,28),
-    BackgroundTransparency=1,TextColor3=Color3.fromRGB(225,236,251),Font=Enum.Font.Gotham,TextSize=13},panel)
-local minBox=ui('TextBox',{Name='Minimo',Text='10',PlaceholderText='10',ClearTextOnFocus=false,
-    Position=UDim2.fromOffset(88,84),Size=UDim2.fromOffset(70,32),BackgroundColor3=Color3.fromRGB(32,40,58),
-    BorderSizePixel=0,TextColor3=Color3.fromRGB(235,242,255),Font=Enum.Font.GothamBold,TextSize=14},panel)
-ui('UICorner',{CornerRadius=UDim.new(0,7)},minBox)
-local rarityButton=button('Raridade Todas',166,84,134)
-local namesButton=button('Nomes Todos',12,125,140)
-local noticesButton=button('Avisos ON',160,125,140)
-local nearButton=button('Ler perto',12,166,88)
-local miniButton=button('Ocultar',108,166,92)
-local limitButton=button('Limite',208,166,92)
-local footer=ui('Frame',{Name='ArrastarBase',Position=UDim2.fromOffset(6,358),Size=UDim2.fromOffset(300,22),
-    BackgroundColor3=Color3.fromRGB(43,51,71),BackgroundTransparency=.35,BorderSizePixel=0,Active=true},panel)
-ui('UICorner',{CornerRadius=UDim.new(0,6)},footer)
-status=ui('TextLabel',{Text='Mínimo 10T/s · Todos',Position=UDim2.fromOffset(6,3),Size=UDim2.fromOffset(288,16),
-    BackgroundTransparency=1,TextColor3=Color3.fromRGB(174,190,218),Font=Enum.Font.Gotham,TextSize=11,Active=true},footer)
-local mini=button('Pets',12,130,60,gui)
-mini.Visible=false
-
-eggButton=button('Auto Egg OFF',12,205,128)
-eggStatus=ui('TextLabel',{Text='Desligado',Position=UDim2.fromOffset(148,227),Size=UDim2.fromOffset(152,14),
-    BackgroundTransparency=1,TextWrapped=false,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=10},panel)
+-- Interface Obsidian: callbacks oficiais, sem OnChanged em tabelas de elementos.
+eggStatus={Text='Desligado'}petRun.status={Text='Desligado'}auto2x.status={Text='Desligado'}
 function eggRun.toggle()
     if petRun.active or petTransit.active then petRun.setEnabled(false)end
     setEggActive(not eggRun.active)
 end
-connect(eggButton.Activated,eggRun.toggle)
 
--- Botão opcional: arrastar não ativa; duplo toque só altera a transparência.
+-- O botão flutuante mantém tamanho, aparência, posição e gestos da V19.
 eggFloat={enabled=false,hidden=false}
 do
-    local option=button('Flutuante OFF',148,205,152)
-    option.Name='BotaoEgg'
-    option.Size=UDim2.fromOffset(152,20)option.TextSize=11
     local box=ui('TextButton',{Name='AutoEggFlutuante',AnchorPoint=Vector2.new(.5,.5),
         Position=UDim2.fromScale(.82,.45),Size=UDim2.fromOffset(128,44),
         BackgroundColor3=Color3.fromRGB(100,27,35),BorderSizePixel=0,AutoButtonColor=false,
@@ -2367,7 +2259,6 @@ do
     end
     function eggFloat.cancelTap()pending=nil end
     function eggFloat.refresh()
-        option.Text=eggFloat.enabled and 'Flutuante ON'or 'Flutuante OFF'
         box.Visible=eggFloat.enabled box.Active=eggFloat.enabled
         box.Text=eggRun.active and 'EGG ON'or 'EGG OFF'
         box.BackgroundColor3=eggRun.active and Color3.fromRGB(20,90,55)or Color3.fromRGB(100,27,35)
@@ -2380,24 +2271,17 @@ do
     end
     function eggFloat.fit()
         local v=view()if not v then return end
-        if v.X~=lastW or v.Y~=lastH then
-            drag=nil place(x*v.X,y*v.Y,v)lastW,lastH=v.X,v.Y
-        end
+        if v.X~=lastW or v.Y~=lastH then drag=nil place(x*v.X,y*v.Y,v)lastW,lastH=v.X,v.Y end
     end
     function eggFloat.tick()
-        if pending and now>=pending then
-            pending=nil
-            if alive and eggFloat.enabled then eggRun.toggle()end
-        end
+        if pending and now>=pending then pending=nil if alive and eggFloat.enabled then eggRun.toggle()end end
     end
     function eggFloat.close()eggFloat.setEnabled(false)end
-    connect(option.Activated,function()eggFloat.setEnabled(not eggFloat.enabled)end)
     connect(box.InputBegan,function(input)
         if not eggFloat.enabled or drag then return end
         if input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
         eggFloat.fit()local v=view()if not v then return end
-        moved=false
-        drag={input=input,start=input.Position,x=x*v.X,y=y*v.Y,mouse=input.UserInputType==Enum.UserInputType.MouseButton1}
+        moved=false drag={input=input,start=input.Position,x=x*v.X,y=y*v.Y,mouse=input.UserInputType==Enum.UserInputType.MouseButton1}
     end)
     connect(UIS.InputChanged,function(input)
         if not drag or not(input==drag.input or(drag.mouse and input.UserInputType==Enum.UserInputType.MouseMovement))then return end
@@ -2405,232 +2289,163 @@ do
         if delta.Magnitude>=8 then moved=true pending=nil end
         if moved then local v=view()if v then place(drag.x+delta.X,drag.y+delta.Y,v)end end
     end)
-    connect(UIS.InputEnded,function(input)
-        if drag and input==drag.input then drag=nil end
-    end)
+    connect(UIS.InputEnded,function(input)if drag and input==drag.input then drag=nil end end)
     connect(box.Activated,function()
         if not alive or not eggFloat.enabled or moved then return end
-        if pending and now<=pending+1e-6 then
-            pending=nil eggFloat.hidden=not eggFloat.hidden eggFloat.refresh()
+        if pending and now<=pending+1e-6 then pending=nil eggFloat.hidden=not eggFloat.hidden eggFloat.refresh()
         else pending=now+.28 end
     end)
     connect(Run.RenderStepped,eggFloat.fit)
     eggFloat.fit()eggFloat.refresh()
 end
-speedButton=button('Gravar 2x',12,245,128)
-speedStatus=ui('TextLabel',{Text='Primeiro clique do jogo',Position=UDim2.fromOffset(148,245),Size=UDim2.fromOffset(152,32),
-    BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
-connect(speedButton.Activated,armSpeed)
-auto2x.button=button('2x OFF',12,285,128)
-auto2x.status=ui('TextLabel',{Text='Detector + cliques repetidos',Position=UDim2.fromOffset(148,285),Size=UDim2.fromOffset(152,32),
-    BackgroundTransparency=1,TextWrapped=true,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=11},panel)
-connect(auto2x.button.Activated,function()auto2x.setEnabled(not auto2x.enabled)end)
-petRun.button=button('Ir ao Pet OFF',12,325,128)
-local routeButton=button('Rota / AKZ',148,325,152)
-routeButton.Size=UDim2.fromOffset(152,20)routeButton.TextSize=11
-petRun.status=ui('TextLabel',{Text='Aguardando ativação',Position=UDim2.fromOffset(148,347),Size=UDim2.fromOffset(152,10),
-    BackgroundTransparency=1,TextWrapped=false,TextColor3=Color3.fromRGB(203,218,238),Font=Enum.Font.Gotham,TextSize=9},panel)
-connect(petRun.button.Activated,function()petRun.setEnabled(not petRun.enabled)end)
 
-local function refreshFilters()
-    for _,root in ipairs(roots)do inspect(root,false,true)end
-end
-connect(minBox.FocusLost,function()
-    local value=parseMoney(minBox.Text,'T',false)
-    if value then minimum=value else minBox.Text=string.format('%.4g',minimum/1e12)end
-    refreshFilters()
-end)
-connect(rarityButton.Activated,function()
-    infernalOnly=not infernalOnly
-    rarityButton.Text=infernalOnly and 'Só Infernal' or 'Raridade Todas'
-    refreshFilters()
-end)
-connect(namesButton.Activated,function()
-    namesOnly=not namesOnly
-    namesButton.Text=namesOnly and 'Nomes 3 iniciais' or 'Nomes Todos'
-    refreshFilters()
-end)
-connect(noticesButton.Activated,function()
-    notificationsEnabled=not notificationsEnabled
-    noticesButton.Text=notificationsEnabled and 'Avisos ON' or 'Avisos OFF'
-    if not notificationsEnabled then clearNotices()end
-end)
-
-local function showFence()
-    if eggRun.active then setEggActive(false)end
-    if petRun.enabled then petRun.setEnabled(false)end
-    auto2x.pause()minePrep.pause()
-    if popup then popup:Destroy()popup=nil end
-    local modal=ui('Frame',{Name='LimiteGalaxy',AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
-        Size=UDim2.fromOffset(296,240),BackgroundColor3=Color3.fromRGB(18,21,30),BorderSizePixel=0},gui)
-    popup=modal
-    ui('UICorner',{CornerRadius=UDim.new(0,10)},modal)
-    local title=ui('TextLabel',{Text='Limite · A/B na linha, Dentro na Galaxy',Position=UDim2.fromOffset(8,7),Size=UDim2.fromOffset(280,24),
-        BackgroundTransparency=1,TextColor3=Color3.fromRGB(240,244,255),Font=Enum.Font.GothamBold,TextSize=12},modal)
-    local a,b,inside=galaxyFence.a,galaxyFence.b,galaxyFence.inside
-    local markA=button('A',8,40,88,modal)local markB=button('B',104,40,88,modal)local markInside=button('Dentro',200,40,88,modal)
-    local apply=button('Aplicar',8,78,136,modal)local clear=button('Limpar',152,78,136,modal)
-    local text=ui('TextBox',{Text='',TextWrapped=true,MultiLine=true,ClearTextOnFocus=false,TextEditable=false,
-        Position=UDim2.fromOffset(8,116),Size=UDim2.fromOffset(280,76),BackgroundColor3=Color3.fromRGB(25,29,40),
-        Font=Enum.Font.Code,TextSize=10,TextColor3=Color3.fromRGB(235,241,255),TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top},modal)
-    local copy=button('Copiar',8,200,136,modal)local done=button('Fechar',152,200,136,modal)
-    local ownLinks={}
-    local function wire(signal,fn)ownLinks[#ownLinks+1]=signal:Connect(fn)end
-    local function fmt(v)return v and string.format('Vector3.new(%.3f, %.3f, %.3f)',v.X,v.Y,v.Z)or 'nao marcado'end
-    local function refresh()
-        text.Text='CM GALAXY LIMITE V1\nA='..fmt(a)..'\nB='..fmt(b)..'\nDentro='..fmt(inside)..'\nMargem=4 studs'
-    end
-    local function mark(which)
-        local _,root=avatarBody()
-        if not root then title.Text='Aguardando personagem'return end
-        if which=='A'then a=root.Position elseif which=='B'then b=root.Position else inside=root.Position end
-        title.Text=which..' marcado'refresh()
-    end
-    wire(markA.Activated,function()mark('A')end)wire(markB.Activated,function()mark('B')end)
-    wire(markInside.Activated,function()mark('Dentro')end)
-    wire(apply.Activated,function()local _,message=galaxyFence.configure(a,b,inside,true)title.Text=message refresh()end)
-    wire(clear.Activated,function()galaxyFence.clear()a=nil b=nil inside=nil title.Text='Limite limpo'refresh()end)
-    wire(copy.Activated,function()
-        local ok=false if type(setclipboard)=='function'then ok=pcall(setclipboard,text.Text)end
-        if ok then title.Text='Copiado'else text.TextEditable=true text:CaptureFocus()text.SelectionStart=1 text.CursorPosition=#text.Text+1 title.Text='Selecionado · copie pelo celular'end
-    end)
-    wire(done.Activated,function()modal:Destroy()if popup==modal then popup=nil end end)
-    wire(modal.Destroying,function()for _,c in ipairs(ownLinks)do c:Disconnect()end ownLinks={}if popup==modal then popup=nil end end)
-    refresh()
-end
-
-local function showRoute()
-    if eggRun.active then setEggActive(false)end
-    if petRun.enabled then petRun.setEnabled(false)end
-    auto2x.pause()minePrep.pause()
-    if popup then popup:Destroy()popup=nil end
-    local modal=ui('Frame',{Name='RotaGalaxy',AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
-        Size=UDim2.fromOffset(296,306),BackgroundColor3=Color3.fromRGB(18,21,30),BorderSizePixel=0},gui)
-    popup=modal
-    local camera=workspace.CurrentCamera local viewport=camera and camera.ViewportSize
-    if viewport then ui('UIScale',{Scale=math.min(1,math.max(.1,(viewport.X-16)/296),math.max(.1,(viewport.Y-32)/306))},modal)end
-    ui('UICorner',{CornerRadius=UDim.new(0,10)},modal)
-    local title=ui('TextLabel',{Text='Rota e AKZ',Position=UDim2.fromOffset(8,7),Size=UDim2.fromOffset(280,24),
-        BackgroundTransparency=1,TextColor3=Color3.fromRGB(240,244,255),Font=Enum.Font.GothamBold,TextSize=12},modal)
-    local a,b,straight=routeDiag.exit,routeDiag.safe,routeDiag.straight
-    local copying=false
-    local markExit=button('Saída',8,38,88,modal)local markSafe=button('Safe',104,38,88,modal)
-    local align=button('Reto ON',200,38,88,modal)
-    local apply=button('Aplicar',8,78,88,modal)local clear=button('Limpar',200,78,88,modal)
-    local deliver=button('Entrega ON',104,78,88,modal)deliver.TextSize=11
-    local record=button('Gravar 90 s',8,118,136,modal)local npc=button('AKZ OFF',152,118,136,modal)
-    local text=ui('TextBox',{Text='',TextWrapped=true,MultiLine=true,ClearTextOnFocus=false,TextEditable=false,
-        Position=UDim2.fromOffset(8,158),Size=UDim2.fromOffset(280,90),BackgroundColor3=Color3.fromRGB(25,29,40),
-        Font=Enum.Font.Code,TextSize=9,TextColor3=Color3.fromRGB(235,241,255),TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top},modal)
-    local copy=button('Copiar',8,258,136,modal)local done=button('Fechar',152,258,136,modal)
-    local ownLinks={}
-    local function wire(signal,fn)ownLinks[#ownLinks+1]=signal:Connect(fn)end
-    local function fmt(v)return v and string.format('(%.3f, %.3f, %.3f)',v.X,v.Y,v.Z)or 'não marcado'end
-    local function refresh()
-        if not modal.Parent then return end
-        align.Text=straight and 'Reto ON'or 'Reto OFF'
-        record.Text=routeDiag.recording and 'Parar gravação'or 'Gravar 90 s'
-        npc.Text=routeDiag.enabled and 'AKZ ON'or 'AKZ OFF'
-        deliver.Text=petTransit.enabled and 'Entrega ON'or 'Entrega OFF'
-        if not copying then
-            text.Text='Saída: '..fmt(a)..'\nSafe: '..fmt(b)..'\nSafe reta: '..fmt(routeDiag.aligned)
-                ..'\nAKZ: '..(routeDiag.npc and path(routeDiag.npc)or 'não encontrado')..'\n'..routeDiag.state
+serverGuard={enabled=false,mode=playerGui:GetAttribute('CMGalaxyQuitMode')=='Selecionados'and 'Selecionados'or 'Todos',
+    selected={},except={},names=playerGui:GetAttribute('CMGalaxyQuitNames')or '',
+    exceptions=playerGui:GetAttribute('CMGalaxyQuitExcept')or '',leaving=false,state='Desligado'}
+do
+    local function parse(value)
+        local set={}
+        for token in tostring(value):gmatch('[^,%s;]+')do
+            local name=token:gsub('^@+','')
+            if #name<1 or #name>64 or not name:match('^[A-Za-z0-9_]+$')then return nil,'Use @nomes de usuário separados por vírgula'end
+            set[name:lower()]=true
         end
+        return set
     end
-    routeDiag.refresh=refresh
-    local function mark(which)
-        local _,root=avatarBody()if not root then title.Text='Aguardando personagem'return end
-        copying=false text.TextEditable=false
-        if which=='Saída'then a=root.Position else b=root.Position end title.Text=which..' marcado'refresh()
+    function serverGuard.setNames(value,except)
+        local set,message=parse(value)
+        if not set then hub.notify(message)return false end
+        if except then serverGuard.except=set serverGuard.exceptions=value playerGui:SetAttribute('CMGalaxyQuitExcept',value)
+        else serverGuard.selected=set serverGuard.names=value playerGui:SetAttribute('CMGalaxyQuitNames',value)end
+        return true
     end
-    wire(markExit.Activated,function()mark('Saída')end)wire(markSafe.Activated,function()mark('Safe')end)
-    wire(align.Activated,function()straight=not straight refresh()end)
-    wire(apply.Activated,function()local _,message=routeDiag.apply(a,b,straight,true)title.Text=message refresh()end)
-    wire(clear.Activated,function()routeDiag.clear()a=nil b=nil title.Text='Pontos limpos'refresh()end)
-    wire(record.Activated,function()routeDiag.record()refresh()end)
-    wire(npc.Activated,function()routeDiag.setEnabled(not routeDiag.enabled)refresh()end)
-    wire(deliver.Activated,function()petTransit.setEnabled(not petTransit.enabled)refresh()end)
-    wire(copy.Activated,function()
-        local content=routeDiag.report()
-        local ok=false if type(setclipboard)=='function'then ok=pcall(setclipboard,content)end
-        if ok then title.Text='Copiado'else copying=true text.Text=content text.TextEditable=true text:CaptureFocus()text.SelectionStart=1 text.CursorPosition=#content+1 title.Text='Selecionado · copie pelo celular'end
+    function serverGuard.setEnabled(value)
+        serverGuard.enabled=value serverGuard.state=value and 'Novas entradas'or 'Desligado'
+    end
+    function serverGuard.setMode(value)
+        serverGuard.mode=value=='Selecionados'and 'Selecionados'or 'Todos'
+        playerGui:SetAttribute('CMGalaxyQuitMode',serverGuard.mode)
+    end
+    serverGuard.selected=parse(serverGuard.names)or {}
+    serverGuard.except=parse(serverGuard.exceptions)or {}
+    connect(Players.PlayerAdded,function(player)
+        if not alive or not serverGuard.enabled or serverGuard.leaving or player==me or player.UserId==me.UserId then return end
+        local name=tostring(player.Name or '')local key=name:lower()
+        if key==''or serverGuard.except[key]then return end
+        if serverGuard.mode=='Selecionados'and not serverGuard.selected[key]then return end
+        serverGuard.leaving=true
+        local message='Saída automática: @'..name..' entrou no servidor.'
+        serverGuard.reason=message serverGuard.state=message
+        hub.notify(message)
+        local ok,err=pcall(function()me:Kick(message)end)
+        if ok then close()else
+            serverGuard.leaving=false serverGuard.enabled=false serverGuard.state='Falha ao sair'
+            hub.notify('Não foi possível sair: '..clean(err))
+        end
     end)
-    wire(done.Activated,function()modal:Destroy()end)
-    wire(modal.Destroying,function()
-        for _,c in ipairs(ownLinks)do c:Disconnect()end ownLinks={}
-        if routeDiag.refresh==refresh then routeDiag.refresh=nil end
-        if popup==modal then popup=nil end
-    end)
-    refresh()
 end
 
-local function showReport()
-    auto2x.pause()
-    minePrep.pause()
-    local text=report()
-    if popup then popup:Destroy()end
-    popup=ui("Frame",{AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.fromScale(0.5,0.5),Size=UDim2.new(0.92,0,0.78,0),
-        BackgroundColor3=Color3.fromRGB(18,21,30),BorderSizePixel=0},gui)
-    local copy=button("Selecionar",12,8,100,popup)
-    local done=button("Fechar",120,8,80,popup)
-    local scroll=ui("ScrollingFrame",{Position=UDim2.fromOffset(12,48),Size=UDim2.new(1,-24,1,-60),
-        BackgroundColor3=Color3.fromRGB(26,30,41),BorderSizePixel=0,ScrollBarThickness=6,
-        AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.fromOffset(0,0)},popup)
-    reportBox=ui("TextBox",{Text=text,ClearTextOnFocus=false,MultiLine=true,BackgroundTransparency=1,TextWrapped=true,
-        Size=UDim2.new(1,-14,0,0),AutomaticSize=Enum.AutomaticSize.Y,Font=Enum.Font.Code,TextSize=12,
-        TextColor3=Color3.fromRGB(238,242,252),TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top},scroll)
-    connect(copy.Activated,function()reportBox:CaptureFocus()reportBox.SelectionStart=1 reportBox.CursorPosition=#reportBox.Text+1 end)
-    connect(done.Activated,function()popup:Destroy()popup=nil end)
+function hub.notify(text)
+    if hub.library and not hub.library.Unloaded then pcall(function()hub.library:Notify(text,3)end)end
 end
-local function startRecord()
-    if recording then recording=false return end
-    lines,omitted,errors={},0,0
-    recording,expires=true,now+45
-    for _,root in ipairs(roots)do dirty[root]=true end
-end
-local function readNear()
-    local ch=me.Character
-    local rootPart=ch and ch:FindFirstChild("HumanoidRootPart")
-    if not rootPart then return end
-    if not recording then startRecord()end
-    nearSnapshot={}
-    local scored={}
-    for _,root in ipairs(roots)do
-        if root:IsDescendantOf(workspace)then
-            local cf=compact(root)
-            if cf then
-                local d=(cf.Position-rootPart.Position).Magnitude
-                if d<45 then scored[#scored+1]={root=root,d=d}end
+function hub.covers(point)
+    if not hub.root or not hub.root.Parent then return false end
+    for _,obj in ipairs(hub.root:GetDescendants())do
+        if obj:IsA('GuiObject')and(obj:IsA('GuiButton')or obj.Active)then
+            local node=obj local visible=true
+            while node and node~=hub.root.Parent do
+                if(node:IsA('GuiObject')and not node.Visible)or(node:IsA('LayerCollector')and not node.Enabled)then visible=false break end
+                node=node.Parent
+            end
+            if visible then
+                local p,s=obj.AbsolutePosition,obj.AbsoluteSize
+                if point.X>=p.X and point.Y>=p.Y and point.X<=p.X+s.X and point.Y<=p.Y+s.Y then return true end
             end
         end
     end
-    table.sort(scored,function(a,b)return a.d<b.d end)
-    if #scored==0 then log("PERTO sem candidato de interacao/etiqueta ate 45 studs")end
-    for i=1,math.min(3,#scored)do
-        local item=scored[i]
-        local title=string.format('PERTO d=%.1f %s',item.d,path(item.root))
-        log(title)
-        inspect(item.root,true)
-        nearSnapshot[#nearSnapshot+1]=title
-        local data=records[item.root]and records[item.root].data
-        if data then
-            nearSnapshot[#nearSnapshot+1]='NOME '..data.name..' | VALOR '..rateText(data.income)..' | RARIDADE '..data.rarityText
-            for _,line in ipairs(data.sources)do nearSnapshot[#nearSnapshot+1]=line end
-        end
-        local folder=eggFolder()
-        if folder and item.root:IsDescendantOf(folder)then
-            local info=eggInfo(item.root)
-            nearSnapshot[#nearSnapshot+1]='OVO vida='..tostring(info.health)..' fonte='..tostring(info.source)..' fim='..tostring(info.reason)
-            for _,signal in ipairs(info.signals or {})do nearSnapshot[#nearSnapshot+1]='OVO_ATR '..signal end
-        end
-        local node=item.root.Parent
-        for _=1,3 do
-            if not node or node==workspace then break end
-            log("PAI "..node.ClassName.." "..path(node))
-            node=node.Parent
-        end
-    end
+    return false
 end
+function hub.sync()
+    if not hub.loaded or hub.library.Unloaded then return end
+    local values={AutoEgg=eggRun.active,AutoPet=petRun.enabled,Entrega=petTransit.enabled,ESP=enabled,
+        Avisos=notificationsEnabled,FloatEgg=eggFloat.enabled,Speed2X=auto2x.enabled,SairAoEntrar=serverGuard.enabled}
+    hub.muting=true
+    local ok,err=pcall(function()
+        for id,value in pairs(values)do local control=hub.controls[id]if control and control.Value~=value then control:SetValue(value)end end
+        local labels={Egg=eggRun.state,Pet=petRun.state,Speed=auto2x.status.Text,Server=serverGuard.state}
+        for id,text in pairs(labels)do
+            if hub.last[id]~=text then hub.labels[id]:SetText(text)hub.last[id]=text end
+        end
+    end)
+    hub.muting=false
+    if not ok then error(err)end
+end
+function hub.build()
+    hub.building=true
+    local source=game:HttpGet('https://raw.githubusercontent.com/deividcomsono/Obsidian/main/Library.lua')
+    local chunk,message=loadstring(source,'Obsidian_UI')assert(chunk,message)
+    local library=chunk()
+    assert(type(library)=='table'and type(library.CreateWindow)=='function'and type(library.OnUnload)=='function',
+        'Não foi possível carregar Obsidian UI')
+    hub.library=library library.ShowToggleFrameInKeybinds=true
+    library:OnUnload(function()hub.unloading=true close()end)
+    local v=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(800,600)
+    local window=library:CreateWindow({Title='Galaxy',Footer=VERSION,Center=true,AutoShow=true,Resizable=true,
+        Size=UDim2.fromOffset(math.max(280,math.min(560,v.X-24)),math.max(180,math.min(410,v.Y-48))),
+        ShowMobileButtons=true,MobileButtonsSide='Right',ShowCustomCursor=false,NotifySide='Right',
+        DisableSearch=true,MinContainerWidth=120,MinSidebarWidth=90,EnableCompacting=true})
+    hub.window=window
+    local farm=window:AddTab('Farm')local pets=window:AddTab('Pets')
+    local speed=window:AddTab('Speed')local server=window:AddTab('Servidor')
+    local farmBox=farm:AddLeftGroupbox('Automação')local filters=farm:AddRightGroupbox('Filtros')
+    local states=farm:AddRightGroupbox('Estado')local visuals=pets:AddLeftGroupbox('Visual')
+    local treadmill=speed:AddLeftGroupbox('Esteira')local guard=server:AddLeftGroupbox('Saída automática')
+    local lists=server:AddRightGroupbox('Pessoas')local session=server:AddRightGroupbox('Sessão')
+    local function callback(fn)return function(value)if alive and not hub.building and not hub.muting then fn(value)hub.sync()end end end
+    local function toggle(box,id,text,default,fn)
+        hub.controls[id]=box:AddToggle(id,{Text=text,Default=default,Callback=callback(fn)})
+    end
+    local function refreshFilters()for _,root in ipairs(roots)do inspect(root,false,true)end end
+    toggle(farmBox,'AutoEgg','Auto Egg',false,function(value)
+        if value~=eggRun.active then if petRun.active or petTransit.active then petRun.setEnabled(false)end setEggActive(value)end
+    end)
+    toggle(farmBox,'AutoPet','Auto Pet',false,function(value)petRun.setEnabled(value)end)
+    toggle(farmBox,'Entrega','Entregar',petTransit.enabled,function(value)petTransit.setEnabled(value)end)
+    toggle(farmBox,'FloatEgg','Botão Egg 1',false,function(value)eggFloat.setEnabled(value)end)
+    hub.controls.Minimum=filters:AddInput('Minimum',{Text='Mínimo T/s',Default='10',Numeric=false,Finished=true,
+        ClearTextOnFocus=false,Callback=callback(function(value)
+            local parsed=parseMoney(value,'T',false)
+            if not parsed or parsed<0 then
+                hub.notify('Informe um mínimo válido em T/s')
+                hub.muting=true hub.controls.Minimum:SetValue(string.format('%.4g',minimum/1e12))hub.muting=false return
+            end
+            minimum=parsed refreshFilters()
+        end)})
+    hub.controls.Rarity=filters:AddDropdown('Rarity',{Text='Raridade',Values={'Todas','Infernal'},Default=1,Multi=false,
+        Callback=callback(function(value)infernalOnly=value=='Infernal'refreshFilters()end)})
+    toggle(visuals,'ESP','ESP',true,function(value)enabled=value refreshFilters()end)
+    toggle(visuals,'Avisos','Avisos',true,function(value)notificationsEnabled=value if not value then clearNotices()end end)
+    toggle(treadmill,'Speed2X','Speed 2X',false,function(value)auto2x.setEnabled(value)end)
+    toggle(guard,'SairAoEntrar','Sair ao entrar',false,function(value)serverGuard.setEnabled(value)end)
+    hub.controls.QuitMode=guard:AddDropdown('QuitMode',{Text='Modo',Values={'Todos','Selecionados'},
+        Default=serverGuard.mode,Multi=false,Callback=callback(serverGuard.setMode)})
+    hub.controls.QuitNames=lists:AddInput('QuitNames',{Text='Monitorados',Default=serverGuard.names,
+        Placeholder='@nome1, @nome2',Finished=true,ClearTextOnFocus=false,AllowEmpty=true,
+        Callback=callback(function(value)serverGuard.setNames(value,false)end)})
+    hub.controls.QuitExcept=lists:AddInput('QuitExcept',{Text='Exceções',Default=serverGuard.exceptions,
+        Placeholder='@nome1, @nome2',Finished=true,ClearTextOnFocus=false,AllowEmpty=true,
+        Callback=callback(function(value)serverGuard.setNames(value,true)end)})
+    hub.labels.Egg=states:AddLabel('Desligado',true)
+    hub.labels.Pet=states:AddLabel('Desligado',true)
+    hub.labels.Speed=treadmill:AddLabel('Desligado',true)
+    hub.labels.Server=guard:AddLabel('Desligado',true)
+    session:AddButton({Text='Descarregar',Func=function()close()end})
+    local holder=hub.controls.AutoEgg.Holder
+    if holder then hub.root=holder:FindFirstAncestorWhichIsA('ScreenGui')end
+    hub.building=false hub.loaded=true hub.sync()
+end
+
+
 local function onPrompt(prompt,reason)
     if not prompt:IsDescendantOf(workspace)then return end
     add(prompt,reason)
@@ -2652,67 +2467,13 @@ connect(Prompts.PromptTriggered,function(prompt,player)
     if player==me then onPrompt(prompt,"INTERACAO_CONCLUIDA_LOCAL")end
 end)
 for _,scope in ipairs({workspace,playerGui})do connect(scope.DescendantAdded,function(obj)discover(obj,false)end)end
-connect(espButton.Activated,function()
-    enabled=not enabled espButton.Text=enabled and "ESP ON" or "ESP OFF"
-    for _,root in ipairs(roots)do inspect(root,false,true)end
-end)
-connect(capture.Activated,startRecord)
-connect(reportButton.Activated,showReport)
-connect(limitButton.Activated,showFence)
-connect(routeButton.Activated,showRoute)
-connect(nearButton.Activated,readNear)
-connect(miniButton.Activated,function()panel.Visible=false mini.Visible=true end)
-connect(mini.Activated,function()panel.Visible=true mini.Visible=false end)
-local drag
-local panelScale=ui('UIScale',{Scale=1},panel)
-local lastViewX,lastViewY
-local function fitPanel()
-    local camera=workspace.CurrentCamera
-    local viewport=camera and camera.ViewportSize
-    if not viewport or viewport.X<=16 or viewport.Y<=48 then return end
-    local scale=math.min(1,(viewport.X-16)/312,(viewport.Y-48)/384)
-    local width,height=312*scale,384*scale
-    local p,a=panel.Position,panel.AnchorPoint
-    local x=p.X.Scale*viewport.X+p.X.Offset-a.X*width
-    local y=p.Y.Scale*viewport.Y+p.Y.Offset-a.Y*height
-    panelScale.Scale=scale
-    panel.AnchorPoint=Vector2.new(0,0)
-    panel.Position=UDim2.fromOffset(math.clamp(x,8,math.max(8,viewport.X-width-8)),
-        math.clamp(y,40,math.max(40,viewport.Y-height-8)))
-    lastViewX,lastViewY=viewport.X,viewport.Y
-end
-local function beginDrag(input)
-    if input.UserInputType==Enum.UserInputType.Touch or input.UserInputType==Enum.UserInputType.MouseButton1 then
-        fitPanel()
-        drag={input=input,start=input.Position,position=panel.Position,mouse=input.UserInputType==Enum.UserInputType.MouseButton1}
-    end
-end
-connect(title.InputBegan,beginDrag)
-connect(footer.InputBegan,beginDrag)
-connect(status.InputBegan,beginDrag)
-connect(UIS.InputChanged,function(input)
-    if drag and(input==drag.input or(drag.mouse and input.UserInputType==Enum.UserInputType.MouseMovement))then
-        local delta=input.Position-drag.start
-        panel.Position=UDim2.fromOffset(drag.position.X.Offset+delta.X,drag.position.Y.Offset+delta.Y)
-        fitPanel()
-    end
-end)
-connect(UIS.InputEnded,function(input)
-    if drag and(input==drag.input or(drag.mouse and input.UserInputType==Enum.UserInputType.MouseButton1))then drag=nil end
-end)
-fitPanel()
-connect(Run.RenderStepped,function()
-    local camera=workspace.CurrentCamera
-    local viewport=camera and camera.ViewportSize
-    if viewport and(viewport.X~=lastViewX or viewport.Y~=lastViewY)then drag=nil fitPanel()end
-end)
-
-local function close()
+close=function()
     if not alive then return end
+    alive=false
+    serverGuard.enabled=false
     petRun.setEnabled(false)
     setEggActive(false)
     Run:UnbindFromRenderStep(EGG_BIND)
-    speed.armed=false speed.pending=nil speed.serial=speed.serial+1 speedDetach()
     auto2x.close()
     minePrep.close()
     eggFloat.close()
@@ -2724,11 +2485,15 @@ local function close()
     for root in pairs(records)do forgetRecord(root)end
     clearNotices()
     effects:Destroy()
+    if hub.library and not hub.library.Unloaded and not hub.unloading then
+        hub.unloading=true pcall(function()hub.library:Unload()end)
+    end
     gui:Destroy()
 end
 connect(unload.Event,close)
-connect(closeButton.Activated,close)
 connect(gui.Destroying,close)
+local uiOk,uiError=pcall(hub.build)
+if not uiOk then close()error('Obsidian UI: '..tostring(uiError))end
 connect(Run.Heartbeat,function(dt)
     now=now+dt elapsed=elapsed+dt
     eggFloat.tick()
@@ -2738,22 +2503,20 @@ connect(Run.Heartbeat,function(dt)
     if not okTransit then petTransit.fail('Erro no transporte: '..clean(errTransit))end
     tickNotices()
     local okPet=safe(petRun.tick)
-    if not okPet then petRun.setEnabled(false)petRun.state='Erro · veja relatório'end
+    if not okPet then petRun.setEnabled(false)petRun.state='Erro · tente novamente'end
     petRun.status.Text=petRun.state
-    tickSpeed()
     local okPrep=safe(minePrep.tick)
-    if not okPrep then setEggActive(false)minePrep.state='Erro na preparação · veja relatório'end
+    if not okPrep then setEggActive(false)minePrep.state='Erro na preparação · tente novamente'end
     local ok2x=safe(auto2x.tick)
-    if not ok2x then auto2x.setEnabled(false)auto2x.status.Text="Erro no detector · veja relatório"end
+    if not ok2x then auto2x.setEnabled(false)auto2x.status.Text="Erro no detector · tente novamente"end
     eggRun.controlElapsed=(eggRun.controlElapsed or 0)+dt
     if eggRun.active and (eggRun.urgent or eggRun.controlElapsed>=.05)then
         eggRun.urgent=false eggRun.controlElapsed=0
         local ok=safe(tickEgg)
-        if not ok then setEggActive(false)eggRun.state='Erro, veja Relatorio'eggLog('ERRO_AUTO_EGG')end
+        if not ok then setEggActive(false)eggRun.state='Erro, tente novamente'eggLog('ERRO_AUTO_EGG')end
     end
     eggStatus.Text=eggRun.state
     if recording and now>=expires then recording=false end
-    capture.Text=recording and ("Parar "..math.max(0,math.ceil(expires-now))) or "Gravar 45 s"
     if elapsed<0.1 then return end
     elapsed=0
     local processed=0
@@ -2778,7 +2541,8 @@ connect(Run.Heartbeat,function(dt)
     end
     shownCount=0
     for _ in pairs(markers)do shownCount=shownCount+1 end
-    status.Text=shownCount.." marcados · mínimo "..rateText(minimum).." · "..errors.." erros"
+    status.Text=shownCount.." marcados"
+    safe(hub.sync)
 end)
 connect(Run.RenderStepped,function()
     for root,marker in pairs(markers)do
