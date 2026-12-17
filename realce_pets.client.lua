@@ -1,9 +1,9 @@
--- V25 | PETS POR VALOR | BUILD V25-20261217-A
--- Pets por Valor v25 | Ciclo Star/Sun e recuperação da coleta após AKZ.
+-- V26 | PETS POR VALOR | BUILD V26-20261217-A
+-- Pets por Valor v26 | Anti-AFK integrado, ciclo Star/Sun e recuperação após AKZ.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V25"
-local BUILD = "V25-20261217-A"
+local VERSION = "V26"
+local BUILD = "V26-20261217-A"
 local request = ...
 local Players = game:GetService("Players")
 local Run = game:GetService("RunService")
@@ -11,8 +11,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV25"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18','PetsPorValorV19','PetsPorValorV20','PetsPorValorV21','PetsPorValorV22','PetsPorValorV23','PetsPorValorV24',ID})do
+local ID = "PetsPorValorV26"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18','PetsPorValorV19','PetsPorValorV20','PetsPorValorV21','PetsPorValorV22','PetsPorValorV23','PetsPorValorV24','PetsPorValorV25',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -47,7 +47,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV25_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV26_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -403,7 +403,7 @@ local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado',
     order=playerGui:GetAttribute('CMGalaxyEggOrder')=='Mais perto'and 'Mais perto'or 'Star → Sun',roundKind='Star'}
-local EGG_BIND='PetsAutoEggV25_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV26_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -2181,6 +2181,83 @@ do
     end
 end
 
+-- Reação ao Idled adaptada do Infinite Yield (EdgeIY/infiniteyield, comando antiafk).
+-- Gerencia somente a própria conexão; descarregar remove a rotina inteira.
+local antiAfk={enabled=true,pending=false,state='Ligado · aguardando inatividade',pulses=0,failures=0}
+do
+    local nextAttempt=0
+    local held
+    local function dispose(input)if input.dispose then pcall(input.dispose)end end
+    local function releaseHeld()
+        if not held then return true end
+        if not pcall(held.send,false)then return false end
+        dispose(held)held=nil
+        if clickOwner=='anti-afk'then clickOwner=nil end
+        return true
+    end
+    local function send(input)
+        if not pcall(input.send,true)then dispose(input)return false,nil,false end
+        held=input
+        return releaseHeld(),input.method,true
+    end
+    local function pulse()
+        local ok,manager=pcall(function()return Instance.new('VirtualInputManager')end)
+        if ok and manager then
+            local done,method,accepted=send({method='Infinite Yield',
+                send=function(down)manager:SendMouseButtonEvent(0,0,0,down,game,0)end,
+                dispose=function()manager:Destroy()end})
+            if accepted then return done,method end
+        end
+        local made,virtual=pcall(function()return UIS:CreateVirtualInput()end)
+        if not made or not virtual then return false end
+        local point=Vector2.new(0,0)
+        return send({method='VirtualInput',send=function(down)
+            virtual:SendMouseButton(point,Enum.UserInputType.MouseButton1,down)
+        end})
+    end
+    function antiAfk.setEnabled(value)
+        antiAfk.enabled=value antiAfk.pending=false nextAttempt=now
+        antiAfk.state=value and 'Ligado · aguardando inatividade'or 'Desligado'
+        if not value and not releaseHeld()then antiAfk.state='Aguardando liberação da entrada'end
+    end
+    function antiAfk.tick()
+        if held then
+            if now<nextAttempt then return end
+            nextAttempt=now+.2
+            if releaseHeld()then
+                antiAfk.pulses=antiAfk.pulses+1 antiAfk.pending=false
+                antiAfk.state=antiAfk.enabled and 'Ligado'or 'Desligado'
+            end
+            return
+        end
+        if not alive or not antiAfk.enabled or not antiAfk.pending or now<nextAttempt then return end
+        if clickOwner then antiAfk.state='Aguardando outro toque'return end
+        local focused=false pcall(function()focused=UIS:GetFocusedTextBox()~=nil end)
+        if focused then antiAfk.state='Aguardando fim da edição'return end
+        clickOwner='anti-afk'
+        local ok,method=pulse()
+        if held then
+            antiAfk.method=method nextAttempt=now+.2
+            antiAfk.state='Aguardando liberação da entrada'return
+        end
+        if clickOwner=='anti-afk'then clickOwner=nil end
+        nextAttempt=now+15 antiAfk.pending=false
+        if ok then
+            antiAfk.pulses=antiAfk.pulses+1 antiAfk.method=method antiAfk.state='Ligado'
+        else
+            antiAfk.failures=antiAfk.failures+1 antiAfk.state='Entrada indisponível neste aparelho'
+        end
+    end
+    function antiAfk.close()
+        antiAfk.setEnabled(false)
+        if held and not releaseHeld()then dispose(held)held=nil end
+        if clickOwner=='anti-afk'then clickOwner=nil end
+    end
+    connect(me.Idled,function()
+        if alive and antiAfk.enabled then antiAfk.pending=true end
+    end)
+end
+
 -- Auto Swing próprio pela ativação normal da Tool, validada no teste do usuário.
 minePrep={ready=false,state='Desligado',equips=0,activations=0,events=0,trace={}}
 do
@@ -2471,11 +2548,11 @@ end
 function hub.sync()
     if not hub.loaded or hub.library.Unloaded then return end
     local values={AutoEgg=eggRun.active,AutoPet=petRun.enabled,Entrega=petTransit.enabled,ESP=enabled,
-        Avisos=notificationsEnabled,FloatEgg=eggFloat.enabled,Speed2X=auto2x.enabled,SairAoEntrar=serverGuard.enabled}
+        Avisos=notificationsEnabled,FloatEgg=eggFloat.enabled,Speed2X=auto2x.enabled,SairAoEntrar=serverGuard.enabled,AntiAFK=antiAfk.enabled}
     hub.muting=true
     local ok,err=pcall(function()
         for id,value in pairs(values)do local control=hub.controls[id]if control and control.Value~=value then control:SetValue(value)end end
-        local labels={Egg=eggRun.state,Pet=petRun.state,Speed=auto2x.status.Text,Server=serverGuard.state}
+        local labels={Egg=eggRun.state,Pet=petRun.state,Speed=auto2x.status.Text,Server=serverGuard.state,Idle=antiAfk.state}
         for id,text in pairs(labels)do
             if hub.last[id]~=text then hub.labels[id]:SetText(text)hub.last[id]=text end
         end
@@ -2532,6 +2609,7 @@ function hub.build()
     toggle(visuals,'Avisos','Avisos',true,function(value)notificationsEnabled=value if not value then clearNotices()end end)
     toggle(treadmill,'Speed2X','Speed 2X',false,function(value)auto2x.setEnabled(value)end)
     toggle(guard,'SairAoEntrar','Sair ao entrar',false,function(value)serverGuard.setEnabled(value)end)
+    toggle(session,'AntiAFK','Anti-AFK',true,antiAfk.setEnabled)
     hub.controls.QuitMode=guard:AddDropdown('QuitMode',{Text='Modo',Values={'Todos','Selecionados'},
         Default=serverGuard.mode,Multi=false,Callback=callback(serverGuard.setMode)})
     hub.controls.QuitNames=lists:AddInput('QuitNames',{Text='Monitorados',Default=serverGuard.names,
@@ -2544,6 +2622,7 @@ function hub.build()
     hub.labels.Pet=states:AddLabel('Desligado',true)
     hub.labels.Speed=treadmill:AddLabel('Desligado',true)
     hub.labels.Server=guard:AddLabel('Desligado',true)
+    hub.labels.Idle=session:AddLabel(antiAfk.state,true)
     session:AddButton({Text='Descarregar',Func=function()close()end})
     local holder=hub.controls.AutoEgg.Holder
     if holder then hub.root=holder:FindFirstAncestorWhichIsA('ScreenGui')end
@@ -2579,6 +2658,7 @@ close=function()
     petRun.setEnabled(false)
     setEggActive(false)
     Run:UnbindFromRenderStep(EGG_BIND)
+    antiAfk.close()
     auto2x.close()
     minePrep.close()
     eggFloat.close()
@@ -2614,6 +2694,8 @@ connect(Run.Heartbeat,function(dt)
     if not okPrep then setEggActive(false)minePrep.state='Erro na preparação · tente novamente'end
     local ok2x=safe(auto2x.tick)
     if not ok2x then auto2x.setEnabled(false)auto2x.status.Text="Erro no detector · tente novamente"end
+    local okIdle=safe(antiAfk.tick)
+    if not okIdle then antiAfk.state='Erro na entrada de inatividade'end
     eggRun.controlElapsed=(eggRun.controlElapsed or 0)+dt
     if eggRun.active and (eggRun.urgent or eggRun.controlElapsed>=.05)then
         eggRun.urgent=false eggRun.controlElapsed=0
