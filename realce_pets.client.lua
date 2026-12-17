@@ -1,9 +1,9 @@
--- V29 | PETS POR VALOR | BUILD V29-20261217-A
--- Pets por Valor v29 | Auto Check opcional, rotas contínuas e manutenção do console.
+-- V30 | PETS POR VALOR | BUILD V30-20261217-A
+-- Pets por Valor v30 | Limpeza dupla do console e verificação do histórico Roblox.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V29"
-local BUILD = "V29-20261217-A"
+local VERSION = "V30"
+local BUILD = "V30-20261217-A"
 local request = ...
 local Players = game:GetService("Players")
 local Run = game:GetService("RunService")
@@ -11,8 +11,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV29"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18','PetsPorValorV19','PetsPorValorV20','PetsPorValorV21','PetsPorValorV22','PetsPorValorV23','PetsPorValorV24','PetsPorValorV25','PetsPorValorV26','PetsPorValorV27','PetsPorValorV28',ID})do
+local ID = "PetsPorValorV30"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18','PetsPorValorV19','PetsPorValorV20','PetsPorValorV21','PetsPorValorV22','PetsPorValorV23','PetsPorValorV24','PetsPorValorV25','PetsPorValorV26','PetsPorValorV27','PetsPorValorV28','PetsPorValorV29',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -49,7 +49,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV29_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV30_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -405,7 +405,7 @@ local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado',
     order=playerGui:GetAttribute('CMGalaxyEggOrder')=='Mais perto'and 'Mais perto'or 'Star → Sun',roundKind='Star'}
-local EGG_BIND='PetsAutoEggV29_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV30_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -2337,32 +2337,71 @@ do
     function farmWatch.close()farmWatch.setEnabled(false)end
 end
 
--- Limpeza por capacidade disponível. O histórico Roblox não é o painel do executor.
+-- Limpa as fontes acessíveis sem abrir painéis. Uma API nativa não comprova o Clear do Delta.
 consoleCare={enabled=true,state='A cada 5 min',clears=0,interval=300}
 do
     local nextClear=300
+    local function history(service)
+        local ok,rows=pcall(function()return service:GetLogHistory()end)
+        if ok and type(rows)=='table'then return rows end
+    end
+    local function lookup(env,name)
+        local ok,fn=pcall(function()return env and env[name]end)
+        if ok and type(fn)=='function'then return fn end
+    end
     function consoleCare.setEnabled(value)
         consoleCare.enabled=value nextClear=now+consoleCare.interval
         consoleCare.state=value and 'A cada 5 min'or 'Desligado'
     end
-    function consoleCare.tick()
-        if not alive or not consoleCare.enabled or now<nextClear then return end
+    function consoleCare.clearNow()
+        if not alive then return end
         nextClear=now+consoleCare.interval
         local env
         if type(getgenv)=='function'then local ok,value=pcall(getgenv)if ok and type(value)=='table'then env=value end end
-        local seen={}
+        local seen,native={},0
         for _,name in ipairs({'rconsoleclear','consoleclear','clearconsole'})do
-            local fn=(env and env[name])or _G[name]
-            if type(fn)=='function'and not seen[fn]then
-                seen[fn]=true
-                if pcall(fn)then
-                    consoleCare.clears=consoleCare.clears+1 consoleCare.state='Limpeza nativa solicitada'return
+            for _,scope in ipairs({env or {},_G})do
+                local fn=lookup(scope,name)
+                if fn and not seen[fn]then
+                    seen[fn]=true
+                    local ok,value=pcall(fn)
+                    if ok and value~=false then native=native+1 end
                 end
             end
         end
-        local ok=pcall(function()game:GetService('LogService'):ClearOutput()end)
-        if ok then consoleCare.clears=consoleCare.clears+1 consoleCare.state='Histórico Roblox limpo · Delta sem API'
-        else consoleCare.state='Limpeza indisponível neste aparelho'end
+        consoleCare.nativeCalls=native
+        local service
+        pcall(function()service=game:GetService('LogService')end)
+        local before=service and history(service)
+        local ok,value=pcall(function()return service:ClearOutput()end)
+        local after=service and history(service)
+        consoleCare.verified=false
+        if ok and value~=false then
+            if after and #after==0 then
+                consoleCare.verified=true consoleCare.state='Histórico Roblox vazio'
+            elseif before and #before>0 and after then
+                local remaining=false
+                -- Verifica só o histórico limitado; não guarda cópias nem cria outro gravador de logs.
+                local previous={}
+                for _,row in ipairs(before)do
+                    if row.timestamp~=nil and type(row.message)=='string'then
+                        local group=previous[row.timestamp]or {} previous[row.timestamp]=group group[row.message]=true
+                    end
+                end
+                for _,row in ipairs(after)do
+                    local group=previous[row.timestamp]
+                    if group and group[row.message]then remaining=true break end
+                end
+                consoleCare.verified=not remaining
+                consoleCare.state=remaining and 'Roblox: limpeza não confirmada'or 'Histórico Roblox renovado'
+            else consoleCare.state='Roblox: chamada sem verificação'end
+            consoleCare.clears=consoleCare.clears+1
+        else consoleCare.state='Roblox: limpeza indisponível'end
+        consoleCare.state=consoleCare.state..(native>0 and ' · nativa acionada'or ' · sem API nativa')
+    end
+    function consoleCare.tick()
+        if not alive or not consoleCare.enabled or now<nextClear then return end
+        consoleCare.clearNow()
     end
     function consoleCare.close()consoleCare.setEnabled(false)end
 end
@@ -3020,6 +3059,7 @@ function hub.build()
     hub.labels.Server=guard:AddLabel('Desligado',true)
     hub.labels.Idle=session:AddLabel(antiAfk.state,true)
     hub.labels.Console=session:AddLabel(consoleCare.state,true)
+    session:AddButton({Text='Limpar agora',Func=function()consoleCare.clearNow()hub.sync()end})
     session:AddButton({Text='Descarregar',Func=function()close()end})
     local holder=hub.controls.AutoEgg.Holder
     if holder then hub.root=holder:FindFirstAncestorWhichIsA('ScreenGui')end
