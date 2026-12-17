@@ -1,9 +1,9 @@
--- V31 | PETS POR VALOR | BUILD V31-20261217-A
--- Pets por Valor v31 | Nove biomas, fila de ovos, unidades, raridades e histórico de farm.
+-- V32 | PETS POR VALOR | BUILD V32-20261217-A
+-- Pets por Valor v32 | Interface compacta, seleção de ovos, preferências e entrada automática no bioma.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V31"
-local BUILD = "V31-20261217-A"
+local VERSION = "V32"
+local BUILD = "V32-20261217-A"
 local request = ...
 local Players = game:GetService("Players")
 local Run = game:GetService("RunService")
@@ -11,8 +11,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV31"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18','PetsPorValorV19','PetsPorValorV20','PetsPorValorV21','PetsPorValorV22','PetsPorValorV23','PetsPorValorV24','PetsPorValorV25','PetsPorValorV26','PetsPorValorV27','PetsPorValorV28','PetsPorValorV29','PetsPorValorV30',ID})do
+local ID = "PetsPorValorV32"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18','PetsPorValorV19','PetsPorValorV20','PetsPorValorV21','PetsPorValorV22','PetsPorValorV23','PetsPorValorV24','PetsPorValorV25','PetsPorValorV26','PetsPorValorV27','PetsPorValorV28','PetsPorValorV29','PetsPorValorV30','PetsPorValorV31',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -28,7 +28,7 @@ local PETS = {
 local ALIASES = {beuzebu="beuzebu",belzebu="beuzebu",beelzebu="beuzebu",abdo="abdo",akz="akz"}
 local minimum, infernalOnly, namesOnly = 10e12, false, false
 local raritySet,moneyNumber,moneyUnit=nil,'10','T'
-local farmArea,farmJournal
+local farmArea,farmJournal,farmPrefs
 local notificationsEnabled = true
 local dirty, nearSnapshot = {}, {}
 local alive, enabled, recording = true, true, false
@@ -51,7 +51,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV31_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV32_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -336,52 +336,28 @@ local function forgetRecord(root)
     if record then for _,c in ipairs(record.signals)do c:Disconnect()end end
     records[root]=nil dirty[root]=nil
 end
--- Três avisos no máximo, sem fila atrasada. Vida total de um segundo.
-local notices, noticeSerial, noticeCount = {}, 0, 0
-local noticeLayer=ui('Frame',{Name='Avisos',AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-16,0,78),
-    Size=UDim2.fromOffset(224,200),BackgroundTransparency=1,Active=false},gui)
+-- Avisos nativos do Obsidian, com som e duração curta.
+local notices, noticeCount = {}, 0
 local noticeSound=ui('Sound',{Name='SomAvisoPet',SoundId='rbxasset://sounds/electronicpingshort.wav',
     Volume=3,PlaybackSpeed=.85,Looped=false},gui)
+local function dismissNotice(row)
+    if row.native and type(row.native.Destroy)=='function'then pcall(function()row.native:Destroy('manual')end)end
+end
 local function notice(data)
-    if not notificationsEnabled then return end
+    if not notificationsEnabled or not hub.loaded or not hub.library or hub.library.Unloaded then return end
     pcall(function()noticeSound.TimePosition=0 noticeSound:Play()end)
-    if #notices==3 then notices[1].card:Destroy()table.remove(notices,1)end
-    noticeSerial=noticeSerial+1 noticeCount=noticeCount+1
-    local card=ui('CanvasGroup',{Name='Aviso_'..noticeSerial,Size=UDim2.new(1,0,0,58),
-        BackgroundColor3=Color3.fromRGB(0,0,0),BackgroundTransparency=0,
-        BorderSizePixel=0,GroupTransparency=1,Active=false},noticeLayer)
-    ui('UICorner',{CornerRadius=UDim.new(0,12)},card)
-    ui('UIStroke',{Color=Color3.fromRGB(65,65,65),Transparency=0.3,Thickness=1},card)
-    ui('Frame',{Position=UDim2.fromOffset(0,14),Size=UDim2.fromOffset(3,30),
-        BorderSizePixel=0,BackgroundColor3=Color3.fromRGB(255,48,58)},card)
-    ui('TextLabel',{Name='Valor',Position=UDim2.fromOffset(14,6),Size=UDim2.new(1,-28,0,25),
-        BackgroundTransparency=1,Text='$'..rateText(data.income),Font=Enum.Font.GothamBold,TextSize=18,
-        TextColor3=Color3.fromRGB(255,255,255),TextXAlignment=Enum.TextXAlignment.Left,Active=false},card)
-    ui('TextLabel',{Name='Raridade',Position=UDim2.fromOffset(14,32),Size=UDim2.new(1,-28,0,18),
-        BackgroundTransparency=1,Text=data.rarityText,Font=Enum.Font.GothamMedium,TextSize=11,
-        TextColor3=Color3.fromRGB(255,255,255),TextTransparency=0.15,
-        TextXAlignment=Enum.TextXAlignment.Left,Active=false},card)
-    notices[#notices+1]={card=card,start=now}
+    if #notices==3 then dismissNotice(table.remove(notices,1))end
+    local ok,native=pcall(function()return hub.library:Notify({Title='$'..rateText(data.income),Description=data.rarityText,Time=1})end)
+    if ok then notices[#notices+1]={native=native,start=now}noticeCount=noticeCount+1 end
 end
 local function tickNotices()
-    local cam=workspace.CurrentCamera
-    if cam then noticeLayer.Size=UDim2.fromOffset(math.min(224,math.max(160,cam.ViewportSize.X-32)),200)end
     for i=#notices,1,-1 do
-        local row=notices[i]
-        local age=now-row.start
-        if age>=1 then row.card:Destroy()table.remove(notices,i)end
-    end
-    for i,row in ipairs(notices)do
-        local age=now-row.start
-        local alpha=age<0.1 and age/0.1 or (age>0.75 and (1-age)/0.25 or 1)
-        alpha=math.clamp(alpha,0,1)
-        row.card.GroupTransparency=1-alpha
-        row.card.Position=UDim2.fromOffset(math.floor(8*(1-alpha)),(i-1)*64)
+        if now-notices[i].start>=1.5 then dismissNotice(table.remove(notices,i))end
     end
 end
 local function clearNotices()
     pcall(function()noticeSound:Stop()end)
-    for _,row in ipairs(notices)do row.card:Destroy()end
+    for _,row in ipairs(notices)do dismissNotice(row)end
     notices={}
 end
 
@@ -474,8 +450,8 @@ local eggButton,eggStatus,petRun,minePrep,galaxyFence,petPickup,eggFloat,routeDi
 local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado',
-    order=playerGui:GetAttribute('CMGalaxyEggOrder')=='Mais perto'and 'Mais perto'or 'Fila',roundKind='Star'}
-local EGG_BIND='PetsAutoEggV31_'..tostring(me.UserId)
+    order='Fila',roundKind='Star'}
+local EGG_BIND='PetsAutoEggV32_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -529,7 +505,7 @@ local function farmEggKind(root)
 end
 local function allowedFarmEgg(root)return farmEggKind(root)~=nil end
 function eggRun.setOrder(value)
-    eggRun.order=value=='Mais perto'and 'Mais perto'or 'Fila'
+    eggRun.order='Fila'
     eggRun.round=nil eggRun.roundIndex=1 eggRun.roundKind=farmArea.queue()[1]eggRun.nextSearch=now
     playerGui:SetAttribute('CMGalaxyEggOrder',eggRun.order)
 end
@@ -900,9 +876,7 @@ local function selectEgg(root)
     for _,candidate in ipairs(candidates)do
         if candidate.kind=='Titanic'and take(candidate)then return end
     end
-    if eggRun.order=='Mais perto'then
-        for _,candidate in ipairs(candidates)do if take(candidate)then return end end
-    else
+    do
         -- Cada rodada captura os ovos disponíveis. Respawns aguardam a próxima rodada,
         -- evitando que Star novos impeçam para sempre a passagem pelos Sun.
         local queue=farmArea.queue()
@@ -1000,7 +974,7 @@ local function tickEgg()
         releaseEggPark()releaseEggRoute()restoreEggFacing()eggRun.state='Marque o limite em Limite'return
     end
     if not galaxyFence.allowed(root.Position)then
-        releaseEggPark()releaseEggRoute()eggRun.state='Indo ao bioma · '..farmArea.namereturn
+        releaseEggPark()releaseEggRoute()eggRun.state='Indo ao bioma · '..farmArea.name return
     end
     if minePrep and not minePrep.ready then eggRun.state=minePrep.state return end
     if now>=(eggRun.priorityAt or 0)then
@@ -1066,7 +1040,7 @@ local function moveEgg(dt)
     if not galaxyFence.ready then brakeEgg(hum,root)return end
     local recovery=galaxyFence.recovery(root.Position)
     if recovery and not hum.Sit and not hum.PlatformStand and not root.Anchored then
-        releaseEggPark()driveEgg(hum,root,recovery,0,dt,true)eggRun.state='Indo ao bioma · '..farmArea.namereturn
+        releaseEggPark()driveEgg(hum,root,recovery,0,dt,true)eggRun.state='Indo ao bioma · '..farmArea.name return
     end
     if minePrep and not minePrep.ready then
         if eggRun.parked then brakeEgg(hum,root)else hum:Move(Vector3.zero,false)restoreEggFacing()end
@@ -1131,6 +1105,9 @@ Run:BindToRenderStep(EGG_BIND,Enum.RenderPriority.Character.Value+1,function(dt)
         if not ok then petTransit.fail('Erro de transporte: '..clean(err))end
     elseif petRun and petRun.active then
         local ok=safe(petRun.move,dt)
+        if not ok then petRun.setEnabled(false)petRun.state='Erro de movimento'end
+    elseif farmArea.move and petRun.enabled and not eggRun.active then
+        local ok=safe(farmArea.move,dt)
         if not ok then petRun.setEnabled(false)petRun.state='Erro de movimento'end
     elseif eggRun.active then
         local ok=safe(moveEgg,dt)
@@ -1646,7 +1623,7 @@ end
             elseif result=='approach'then petRun.arrived=false petRun.promptApproach=true
             end
         end
-        if not(petTransit and petTransit.recovering)and not galaxyFence.allowed(root.Position)then releaseRoute()petRun.state='Indo ao bioma · '..farmArea.namereturn end
+        if not(petTransit and petTransit.recovering)and not galaxyFence.allowed(root.Position)then releaseRoute()petRun.state='Indo ao bioma · '..farmArea.name return end
         if now<(petRun.retryAt or 0)then petRun.state='Aguardando nova rota'return end
         if now<(petRun.checkAt or 0)then return end
         petRun.checkAt=now+.10
@@ -1708,7 +1685,7 @@ end
         if not hum then return end
         local recovery=not(petTransit and petTransit.recovering)and galaxyFence.recovery(root.Position)
         if recovery and not hum.Sit and not hum.PlatformStand and not root.Anchored then
-            driveEgg(hum,root,recovery,0,dt,true)petRun.state='Indo ao bioma · '..farmArea.namereturn
+            driveEgg(hum,root,recovery,0,dt,true)petRun.state='Indo ao bioma · '..farmArea.name return
         end
         if not worldPet(petRun.target)then brakeEgg(hum,root)return end
         if hum.Sit or hum.PlatformStand or root.Anchored or hum.WalkSpeed<=0 then return end
@@ -2431,6 +2408,16 @@ do
             farmArea.apply(farmArea.pending,petTransit.active)
         end
     end
+    function farmArea.move(dt)
+        local hum,root=avatarBody()
+        if not hum or not galaxyFence.ready or hum.Sit or hum.PlatformStand or root.Anchored or hum.WalkSpeed<=0 then return end
+        local recovery=galaxyFence.recovery(root.Position)
+        if recovery then
+            farmArea.travel=true driveEgg(hum,root,recovery,0,dt,true)
+        elseif farmArea.travel then
+            farmArea.travel=nil brakeEgg(hum,root)restoreEggFacing()
+        end
+    end
     function farmArea.setEgg(slot,value)
         local egg=farmArea.profile.eggs[slot]if not egg then return end
         local kind=farmArea.kind(egg)local queue=farmArea.queue()
@@ -2439,10 +2426,26 @@ do
         eggRun.round=nil eggRun.roundIndex=1 eggRun.roundKind=queue[1]eggRun.nextSearch=now eggRun.urgent=true
         if hub.refreshArea then hub.refreshArea()end
     end
+    function farmArea.selection(value)
+        if type(value)~='table'then return end
+        local queue=farmArea.queue()
+        local selected={}
+        for _,egg in ipairs(farmArea.profile.eggs)do
+            local label=egg:gsub('(%l)(%u)','%1 %2')
+            if value[label]==true then selected[farmArea.kind(egg)]=true end
+        end
+        for i=#queue,1,-1 do if not selected[queue[i]]then table.remove(queue,i)end end
+        for _,egg in ipairs(farmArea.profile.eggs)do
+            local kind=farmArea.kind(egg)
+            if selected[kind]and not farmArea.includes(kind)then queue[#queue+1]=kind end
+        end
+        eggRun.round=nil eggRun.roundIndex=1 eggRun.roundKind=queue[1]eggRun.nextSearch=now eggRun.urgent=true
+        if hub.refreshArea then hub.refreshArea()end
+    end
     function farmArea.init()
         -- Conserva limites personalizados de instalações antigas; selecionar um bioma passa ao perfil completo.
-        if galaxyFence.ready and math.abs(galaxyFence.a.X-farmArea.profile.xmax)>25 then return end
-        farmArea.apply('Galaxy',false,true)
+        if farmArea.name=='Galaxy'and galaxyFence.ready and math.abs(galaxyFence.a.X-farmArea.profile.xmax)>25 then return end
+        farmArea.apply(farmArea.name,false,true)
     end
 end
 
@@ -2653,6 +2656,86 @@ do
         if dirtyAt and(now>=nextSave or now-dirtyAt>=10)then farmJournal.save()end
     end
     function farmJournal.close()farmJournal.save()end
+end
+
+-- Preferências de seleção. Não restaura automações ativas.
+farmPrefs={}
+do
+    local service,reader,writer,dirtyAt,due
+    local filename,key='PetsPorValor_settings.json','CMPetsPreferences'
+    local rarityKeys={common=true,uncommon=true,rare=true,epic=true,legendary=true,mythic=true,
+        divine=true,cosmic=true,secret=true,celestial=true,infernal=true}
+    local units={['Unid.']=true,K=true,M=true,B=true,T=true,Qa=true,Qi=true}
+    local function capability(name)
+        local env
+        if type(getgenv)=='function'then local ok,v=pcall(getgenv)if ok and type(v)=='table'then env=v end end
+        local ok,fn=pcall(function()return(env and env[name])or _G[name]or(name=='readfile'and readfile)or(name=='writefile'and writefile)end)
+        return ok and type(fn)=='function'and fn or nil
+    end
+    local function eggKey(egg)return egg=='StarryEgg'and 'Star'or(egg=='SunEgg'and 'Sun'or egg)end
+    function farmPrefs.touch()dirtyAt=dirtyAt or now due=now+.5 end
+    function farmPrefs.save()
+        if not dirtyAt or not service then return end
+        local orders,rarities={},{}
+        for name,queue in pairs(farmArea.orders)do
+            orders[name]={}for i,kind in ipairs(queue)do orders[name][i]=kind end
+        end
+        if raritySet then for rarity in pairs(raritySet)do rarities[#rarities+1]=rarity end table.sort(rarities)end
+        local settings={version=1,area=farmArea.pending or farmArea.name,orders=orders,
+            number=moneyNumber,unit=moneyUnit,rarities=rarities,
+            quitNames=serverGuard.names,quitExcept=serverGuard.exceptions,quitMode=serverGuard.mode}
+        local ok,blob=pcall(function()return service:JSONEncode(settings)end)
+        if not ok or type(blob)~='string'or #blob>30000 then return end
+        pcall(function()playerGui:SetAttribute(key,blob)end)
+        if writer then pcall(writer,filename,blob)end
+        dirtyAt=nil
+    end
+    function farmPrefs.init()
+        pcall(function()service=game:GetService('HttpService')end)
+        reader=capability('readfile')writer=capability('writefile')
+        if not service then return end
+        local blob=playerGui:GetAttribute(key)
+        if reader then local ok,v=pcall(reader,filename)if ok and type(v)=='string'and #v<=30000 then blob=v end end
+        if type(blob)~='string'or #blob>30000 then return end
+        local ok,v=pcall(function()return service:JSONDecode(blob)end)
+        if not ok or type(v)~='table'or v.version~=1 then return end
+        if type(v.area)=='string'and farmArea.catalog[v.area]then
+            farmArea.name=v.area farmArea.profile=farmArea.catalog[v.area]farmArea.index=farmArea.profile.index
+        end
+        if type(v.orders)=='table'then
+            for name,profile in pairs(farmArea.catalog)do
+                local saved=v.orders[name]
+                if type(saved)=='table'then
+                    local valid,seen,queue={},{},{}
+                    for _,egg in ipairs(profile.eggs)do valid[eggKey(egg)]=true end
+                    for i=1,math.min(#saved,12)do
+                        local kind=saved[i]
+                        if type(kind)=='string'and valid[kind]and not seen[kind]then seen[kind]=true queue[#queue+1]=kind end
+                    end
+                    farmArea.orders[name]=queue
+                end
+            end
+        end
+        if type(v.number)=='string'and #v.number<=32 and units[v.unit]then
+            local parsed=parseMoney(v.number,v.unit=='Unid.'and ''or v.unit:upper(),false)
+            if parsed and parsed>=0 then moneyNumber=v.number moneyUnit=v.unit minimum=parsed end
+        end
+        if type(v.rarities)=='table'then
+            local selected,count={},0
+            for i=1,math.min(#v.rarities,11)do
+                local rarity=v.rarities[i]
+                if type(rarity)=='string'and rarityKeys[rarity]and not selected[rarity]then selected[rarity]=true count=count+1 end
+            end
+            if count>0 then raritySet=selected else raritySet=nil end
+            infernalOnly=count==1 and selected.infernal==true
+        end
+        if type(v.quitNames)=='string'and #v.quitNames<=2000 then serverGuard.setNames(v.quitNames,false)end
+        if type(v.quitExcept)=='string'and #v.quitExcept<=2000 then serverGuard.setNames(v.quitExcept,true)end
+        if v.quitMode=='Todos'or v.quitMode=='Selecionados'then serverGuard.setMode(v.quitMode)end
+    end
+    function farmPrefs.tick()
+        if dirtyAt and(now>=due or now-dirtyAt>=2)then farmPrefs.save()end
+    end
 end
 
 -- Limpa as fontes acessíveis sem abrir painéis. Uma API nativa não comprova o Clear do Delta.
@@ -3287,37 +3370,45 @@ function hub.covers(point)
     end
     return false
 end
+function hub.compactText(obj)
+    if not(obj:IsA('TextLabel')or obj:IsA('TextButton')or obj:IsA('TextBox'))then return end
+    if type(obj.TextSize)=='number'and obj.TextSize>12 then obj.TextSize=12 end
+    if not obj.TextWrapped then obj.TextTruncate=Enum.TextTruncate.AtEnd end
+end
+function hub.compact(root)
+    for _,obj in ipairs(root:GetDescendants())do hub.compactText(obj)end
+end
 function hub.refreshArea()
     if not hub.controls.Area then return end
     local before=hub.muting hub.muting=true
     local wanted=farmArea.pending or farmArea.name
     if hub.controls.Area.Value~=wanted then hub.controls.Area:SetValue(wanted)end
-    for i=1,farmArea.eggSlots do
-        local egg=farmArea.profile.eggs[i]
-        local c=hub.controls['EggType'..i]
-        if c then
-            c:SetVisible(egg~=nil)
-            if egg then
-                local kind=farmArea.kind(egg)local position
-                for n,v in ipairs(farmArea.queue())do if v==kind then position=n end end
-                c:SetText((position and(position..' · ')or '')..egg:gsub('(%l)(%u)','%1 %2'))
-                if c.Value~=(position~=nil)then c:SetValue(position~=nil)end
+    local values,selected,added={},{},{}
+    for _,kind in ipairs(farmArea.queue())do
+        for _,egg in ipairs(farmArea.profile.eggs)do
+            if farmArea.kind(egg)==kind then
+                local label=egg:gsub('(%l)(%u)','%1 %2')
+                values[#values+1]=label selected[label]=true added[label]=true
             end
         end
     end
+    for _,egg in ipairs(farmArea.profile.eggs)do
+        local label=egg:gsub('(%l)(%u)','%1 %2')
+        if not added[label]then values[#values+1]=label end
+    end
+    hub.controls.EggTypes:SetValues(values)
+    hub.controls.EggTypes:SetValue(selected)
     hub.muting=before
 end
 function hub.refreshLogs()
-    if not hub.labels.LogSummary then return end
+    if not hub.labels.Log1 then return end
     local pages=math.max(1,math.ceil(#farmJournal.rows/8))farmJournal.page=math.clamp(farmJournal.page,1,pages)
     local signature=farmJournal.revision..'/'..farmJournal.page..'/'..farmJournal.state
     if hub.logSignature==signature then return end hub.logSignature=signature
-    hub.labels.LogSummary:SetText(string.format('%d registros · %d/%d',#farmJournal.rows,farmJournal.page,pages))
-    hub.labels.LogStore:SetText(farmJournal.state..' · até '..farmJournal.limit)
     for i=1,8 do
         local row=farmJournal.rows[#farmJournal.rows-(farmJournal.page-1)*8-i+1]
-        local text=row and string.format('%s · %s\n%s · %s · %s · %s',row.stamp,row.kind=='Entregue'and 'Entregue (local)'or row.kind,
-            row.name,row.rarity,rateText(row.value),row.area)or ''
+        local text=row and string.format('%s · %s · %s\n%s · %s',os.date('%H:%M:%S',row.time),row.kind,
+            row.name,row.rarity,rateText(row.value))or ''
         hub.labels['Log'..i]:SetText(text)
     end
 end
@@ -3329,13 +3420,6 @@ function hub.sync()
     hub.muting=true
     local ok,err=pcall(function()
         for id,value in pairs(values)do local control=hub.controls[id]if control and control.Value~=value then control:SetValue(value)end end
-        local labels={Egg=eggRun.state,Pet=petRun.state,Speed=auto2x.status.Text,Server=serverGuard.state,
-            Idle=antiAfk.state,Check=farmWatch.state,Console=consoleCare.state,
-            Area=farmArea.name..' · '..(routeDiag.boss or farmArea.profile.boss)..(farmArea.pending and(' → '..farmArea.pending)or ''),
-            EggQueue=#farmArea.queue()>0 and table.concat(farmArea.queue(),' → ')or 'Selecione os ovos'}
-        for id,text in pairs(labels)do
-            if hub.last[id]~=text then hub.labels[id]:SetText(text)hub.last[id]=text end
-        end
         hub.refreshLogs()
     end)
     hub.muting=false
@@ -3353,19 +3437,19 @@ function hub.build()
     local v=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(800,600)
     local window=library:CreateWindow({Title='Pet Farm',Footer=VERSION,Center=true,AutoShow=true,Resizable=true,
         Size=UDim2.fromOffset(math.max(280,math.min(560,v.X-24)),math.max(180,math.min(410,v.Y-48))),
-        ShowMobileButtons=true,MobileButtonsSide='Right',ShowCustomCursor=false,NotifySide='Right',
-        DisableSearch=true,MinContainerWidth=120,MinSidebarWidth=90,EnableCompacting=true})
+        ShowMobileButtons=true,MobileButtonsSide='Right',ShowCustomCursor=false,NotifySide='TopRight',Font=Enum.Font.Gotham,
+        DisableSearch=true,MinContainerWidth=160,MinSidebarWidth=90,EnableCompacting=true})
     hub.window=window
     local farm=window:AddTab('Farm')local pets=window:AddTab('Pets')
     local logs=window:AddTab('Logs')
     local speed=window:AddTab('Speed')local server=window:AddTab('Servidor')
-    local farmBox=farm:AddLeftGroupbox('Automação')local filters=farm:AddRightGroupbox('Filtros')
-    local eggs=farm:AddLeftGroupbox('Ovos')
-    local states=farm:AddRightGroupbox('Estado')local visuals=pets:AddLeftGroupbox('Visual')
+    local farmBox=farm:AddLeftGroupbox('Automação')local filters=pets:AddLeftGroupbox('Filtros')
+    local eggs=farm:AddRightGroupbox('Ovos')
+    local visuals=pets:AddRightGroupbox('Visual')
     local treadmill=speed:AddLeftGroupbox('Esteira')local guard=server:AddLeftGroupbox('Saída automática')
     local lists=server:AddRightGroupbox('Pessoas')local session=server:AddRightGroupbox('Sessão')
     local history=logs:AddLeftGroupbox('Histórico')local historyActions=logs:AddRightGroupbox('Controle')
-    local function callback(fn)return function(value)if alive and not hub.building and not hub.muting then fn(value)hub.sync()end end end
+    local function callback(fn)return function(value)if alive and not hub.building and not hub.muting then fn(value)if farmPrefs then farmPrefs.touch()end hub.sync()end end end
     local function toggle(box,id,text,default,fn)
         hub.controls[id]=box:AddToggle(id,{Text=text,Default=default,Callback=callback(fn)})
     end
@@ -3386,24 +3470,15 @@ function hub.build()
     end)
     toggle(farmBox,'AutoCheck','Auto Check',false,farmWatch.setEnabled)
     toggle(farmBox,'FloatEgg','Botão Egg 1',false,function(value)eggFloat.setEnabled(value)end)
-    hub.controls.EggOrder=eggs:AddDropdown('EggOrder',{Text='Ordem',Values={'Fila','Mais perto'},
-        Default=eggRun.order,Multi=false,Callback=callback(eggRun.setOrder)})
-    for slot=1,farmArea.eggSlots do
-        local egg=farmArea.profile.eggs[slot]
-        local index=slot
-        toggle(eggs,'EggType'..slot,egg or '',egg~=nil and farmArea.includes(farmArea.kind(egg)),function(value)farmArea.setEgg(index,value)end)
-    end
-    hub.labels.EggQueue=eggs:AddLabel('',true)
-    eggs:AddButton({Text='Limpar ordem',Func=function()
-        farmArea.orders[farmArea.name]={}eggRun.round=nil eggRun.roundIndex=1 eggRun.urgent=true hub.refreshArea()hub.sync()
-    end})
+    hub.controls.EggTypes=eggs:AddDropdown('EggTypes',{Text='Ovos',Values={},Default={},Multi=true,AllowNull=true,
+        Callback=callback(farmArea.selection)})
     local function moneyView()
         local before=hub.muting hub.muting=true
         hub.controls.Minimum:SetValue(moneyNumber)
         if hub.controls.MoneyUnit then hub.controls.MoneyUnit:SetValue(moneyUnit)end
         hub.muting=before
     end
-    hub.controls.Minimum=filters:AddInput('Minimum',{Text='Mínimo /s',Default='10',Numeric=false,Finished=true,
+    hub.controls.Minimum=filters:AddInput('Minimum',{Text='Mínimo /s',Default=moneyNumber,Numeric=false,Finished=true,
         ClearTextOnFocus=false,Callback=callback(function(value)
             local parsed=parseMoney(value,moneyUnit=='Unid.'and ''or moneyUnit:upper(),false)
             if not parsed or parsed<0 then
@@ -3414,14 +3489,16 @@ function hub.build()
             minimum=parsed moneyNumber=string.format('%.12g',minimum/UNITS[moneyUnit=='Unid.'and ''or moneyUnit:upper()])
             moneyView()refreshFilters()
         end)})
-    hub.controls.MoneyUnit=filters:AddDropdown('MoneyUnit',{Text='Unidade',Values={'Unid.','K','M','B','T','Qa','Qi'},Default='T',Multi=false,
+    hub.controls.MoneyUnit=filters:AddDropdown('MoneyUnit',{Text='Unidade',Values={'Unid.','K','M','B','T','Qa','Qi'},Default=moneyUnit,Multi=false,
         Callback=callback(function(value)
             local unit=value=='Unid.'and ''or tostring(value):upper()
             local n=parseMoney(moneyNumber,unit,false)
             if n then moneyUnit=value minimum=n refreshFilters()else moneyView()end
         end)})
     local rarityNames={'Todas','Common','Uncommon','Rare','Epic','Legendary','Mythic','Divine','Cosmic','Secret','Celestial','Inferno'}
-    hub.controls.Rarity=filters:AddDropdown('Rarity',{Text='Raridades',Values=rarityNames,Default={'Todas'},Multi=true,
+    local rarityDefault={}
+    if raritySet then for _,name in ipairs(rarityNames)do if raritySet[canonRarity(name)]then rarityDefault[#rarityDefault+1]=name end end else rarityDefault={'Todas'}end
+    hub.controls.Rarity=filters:AddDropdown('Rarity',{Text='Raridades',Values=rarityNames,Default=rarityDefault,Multi=true,
         Callback=callback(function(value)
             local picked={}local count=0 local all=type(value)=='string'and value=='Todas'or type(value)=='table'and value.Todas
             for _,name in ipairs(rarityNames)do
@@ -3444,9 +3521,11 @@ function hub.build()
     toggle(session,'AntiAFK','Anti-AFK',true,antiAfk.setEnabled)
     toggle(session,'ConsoleClear','Limpar console',true,consoleCare.setEnabled)
     toggle(historyActions,'LogFarm','Registrar',true,function(value)farmJournal.enabled=value end)
-    hub.labels.LogSummary=history:AddLabel('',true)
-    for i=1,8 do hub.labels['Log'..i]=history:AddLabel('',true)end
-    hub.labels.LogStore=historyActions:AddLabel(farmJournal.state,true)
+    for i=1,8 do
+        local label=history:AddLabel({Text='',DoesWrap=true,Size=11})
+        if label.Holder then label.Holder.RichText=false end
+        hub.labels['Log'..i]=label
+    end
     historyActions:AddButton({Text='Mais antigos',Func=function()farmJournal.page=farmJournal.page+1 hub.refreshLogs()end})
     historyActions:AddButton({Text='Mais novos',Func=function()farmJournal.page=math.max(1,farmJournal.page-1)hub.refreshLogs()end})
     historyActions:AddButton({Text='Copiar',Func=function()
@@ -3461,18 +3540,11 @@ function hub.build()
     hub.controls.QuitExcept=lists:AddInput('QuitExcept',{Text='Exceções',Default=serverGuard.exceptions,
         Placeholder='@nome1, @nome2',Finished=true,ClearTextOnFocus=false,AllowEmpty=true,
         Callback=callback(function(value)serverGuard.setNames(value,true)end)})
-    hub.labels.Egg=states:AddLabel('Desligado',true)
-    hub.labels.Area=states:AddLabel('',true)
-    hub.labels.Pet=states:AddLabel('Desligado',true)
-    hub.labels.Check=states:AddLabel(farmWatch.state,true)
-    hub.labels.Speed=treadmill:AddLabel('Desligado',true)
-    hub.labels.Server=guard:AddLabel('Desligado',true)
-    hub.labels.Idle=session:AddLabel(antiAfk.state,true)
-    hub.labels.Console=session:AddLabel(consoleCare.state,true)
     session:AddButton({Text='Limpar agora',Func=function()consoleCare.clearNow()hub.sync()end})
     session:AddButton({Text='Descarregar',Func=function()close()end})
     local holder=hub.controls.AutoEgg.Holder
     if holder then hub.root=holder:FindFirstAncestorWhichIsA('ScreenGui')end
+    if hub.root then hub.compact(hub.root)connect(hub.root.DescendantAdded,hub.compactText)end
     hub.building=false hub.loaded=true hub.refreshArea()hub.sync()
 end
 
@@ -3511,6 +3583,7 @@ close=function()
     serverGuard.enabled=false
     farmWatch.close()
     farmJournal.close()
+    farmPrefs.save()
     consoleCare.close()
     petRun.setEnabled(false)
     setEggActive(false)
@@ -3534,6 +3607,7 @@ close=function()
 end
 connect(unload.Event,close)
 connect(gui.Destroying,close)
+farmPrefs.init()
 farmArea.init()
 farmJournal.init()
 local uiOk,uiError=pcall(hub.build)
@@ -3569,6 +3643,7 @@ connect(Run.Heartbeat,function(dt)
     local okConsole=safe(consoleCare.tick)
     if not okConsole then consoleCare.state='Limpeza indisponível neste aparelho'end
     safe(farmJournal.tick)
+    safe(farmPrefs.tick)
     if recording and now>=expires then recording=false end
     if elapsed<0.1 then return end
     elapsed=0
