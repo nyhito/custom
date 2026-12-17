@@ -1,9 +1,9 @@
--- V32 | PETS POR VALOR | BUILD V32-20261217-A
--- Pets por Valor v32 | Interface compacta, seleção de ovos, preferências e entrada automática no bioma.
+-- V34 | PETS POR VALOR | BUILD V34-20261217-A
+-- Pets por Valor v34 | Releitura dos filtros, avisos e logs; modelos e etiquetas carregados em etapas.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V32"
-local BUILD = "V32-20261217-A"
+local VERSION = "V34"
+local BUILD = "V34-20261217-A"
 local request = ...
 local Players = game:GetService("Players")
 local Run = game:GetService("RunService")
@@ -11,8 +11,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV32"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18','PetsPorValorV19','PetsPorValorV20','PetsPorValorV21','PetsPorValorV22','PetsPorValorV23','PetsPorValorV24','PetsPorValorV25','PetsPorValorV26','PetsPorValorV27','PetsPorValorV28','PetsPorValorV29','PetsPorValorV30','PetsPorValorV31',ID})do
+local ID = "PetsPorValorV34"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18','PetsPorValorV19','PetsPorValorV20','PetsPorValorV21','PetsPorValorV22','PetsPorValorV23','PetsPorValorV24','PetsPorValorV25','PetsPorValorV26','PetsPorValorV27','PetsPorValorV28','PetsPorValorV29','PetsPorValorV30','PetsPorValorV31','PetsPorValorV32','PetsPorValorV33',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -28,13 +28,14 @@ local PETS = {
 local ALIASES = {beuzebu="beuzebu",belzebu="beuzebu",beelzebu="beuzebu",abdo="abdo",akz="akz"}
 local minimum, infernalOnly, namesOnly = 10e12, false, false
 local raritySet,moneyNumber,moneyUnit=nil,'10','T'
-local farmArea,farmJournal,farmPrefs
+local farmArea,farmJournal,farmPrefs,autoIndex
 local notificationsEnabled = true
 local dirty, nearSnapshot = {}, {}
 local alive, enabled, recording = true, true, false
 local clickOwner
 local roots, records, markers, links = {}, {}, {}, {}
 local now, elapsed, cursor, shownCount = 0, 0, 1, 0
+local filterEpoch = 0
 local lines, omitted, errors, expires = {}, 0, 0, 0
 local status={Text=''}
 local close,serverGuard,farmWatch,consoleCare
@@ -51,7 +52,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV32_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV34_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -116,6 +117,7 @@ do
         end
     end
     function farmArea.queue()
+        if autoIndex and autoIndex.enabled and farmArea.name==autoIndex.area then return autoIndex.eggs()end
         local q=farmArea.orders[farmArea.name]
         if not q then
             q={}
@@ -177,17 +179,19 @@ local function rootOf(obj)
         node=board.Adornee or board.Parent
     end
     if not node or not node:IsDescendantOf(workspace) then return end
-    local chosen,base
+    local chosen,base,worldRoot
+    local world=workspace:FindFirstChild('WorldAnimals')
     while node and node~=workspace do
         if node:IsA("Tool") or node:IsA("Accessory") or node:IsA("Camera") then return end
         if node:IsA("Model") and Players:GetPlayerFromCharacter(node) then return end
         if node:IsA("BasePart") and not base then base=node end
+        if node.Parent==world and(node:IsA('Model')or node:IsA('BasePart'))then worldRoot=node end
         if node:IsA("Model") and not chosen and not containers[normalize(node.Name)] then chosen=node end
         node=node.Parent
     end
-    return chosen or base
+    return worldRoot or chosen or base
 end
-local function decimal(text)
+local function decimal(text,abbreviated)
     local c,d=0,0
     for _ in text:gmatch(',')do c=c+1 end
     for _ in text:gmatch('%.')do d=d+1 end
@@ -199,21 +203,21 @@ local function decimal(text)
     elseif d>1 then text=text:gsub('%.','')
     elseif c==1 then
         local before,after=text:match('^(%d+),(%d+)$')
-        if before and #after==3 then text=before..after else text=text:gsub(',','.')end
+        if before and #after==3 and not abbreviated then text=before..after else text=text:gsub(',','.')end
     end
     return tonumber(text)
 end
 local UNITS={['']=1,K=1e3,M=1e6,B=1e9,T=1e12,Q=1e15,QA=1e15,QI=1e18}
 local function parseMoney(value,defaultUnit,needRate)
     if type(value)~='string' then return end
-    local s=value:gsub('<.->',''):gsub('\194\160',''):upper():gsub('%s+','')
+    local s=value:gsub('<.->',''):gsub('\194\160',''):gsub('\226\128\175',''):gsub('\226\128\137',''):gsub('\226\128\139',''):upper():gsub('%s+','')
     s=s:gsub('^R%$',''):gsub('^%$','')
     if needRate and not s:match('/S$') then return end
     s=s:gsub('/S$','')
     local digits,unit=s:match('^([%d][%d%.,]*)([A-Z]*)$')
     if not digits then return end
     if unit=='' and defaultUnit then unit=defaultUnit end
-    local n=decimal(digits)
+    local n=decimal(digits,unit~='')
     local scale=UNITS[unit]
     if not n or not scale or n<0 then return end
     n=n*scale
@@ -236,7 +240,9 @@ local function child(node,name)
 end
 local function bodyOf(root)
     if root:IsA('BasePart')then return root end
-    return child(root,'HumanoidRootPart') or (root:IsA('Model') and root.PrimaryPart)
+    local main=child(root,'HumanoidRootPart')or(root:IsA('Model')and root.PrimaryPart)
+        or root:FindFirstChild('HumanoidRootPart',true)or root:FindFirstChildWhichIsA('BasePart',true)
+    return main and main:IsA('BasePart')and main or nil
 end
 local function overheadOf(root)
     local main=bodyOf(root)
@@ -260,6 +266,33 @@ local function canonRarity(text)
     return s
 end
 local function acceptsRarity(rarity)return not raritySet or raritySet[rarity]==true end
+local function textObject(obj)return obj and(obj:IsA('TextLabel')or obj:IsA('TextButton'))end
+local function cashLabel(board)
+    local section=child(board,'CashPerSecond')
+    local exact=child(section,'CashPerSecond')
+    if textObject(exact)then return exact end
+    if textObject(section)then return section end
+    if not section then return end
+    local chosen,amount,fallback
+    for _,label in ipairs(section:GetDescendants())do
+        if textObject(label)then
+            local node,blocked=label.Parent,false
+            while node and node~=section do
+                if node.Name=='SelfDestructTimer'then blocked=true break end
+                node=node.Parent
+            end
+            if not blocked then
+                fallback=fallback or label
+                local value=parseMoney(label.Text,nil,true)
+                if value then
+                    if amount and amount~=value then return end
+                    chosen,amount=label,value
+                end
+            end
+        end
+    end
+    return chosen or fallback
+end
 local function read(root)
     local record=records[root]
     local board=overheadOf(root)
@@ -271,8 +304,9 @@ local function read(root)
             else record.labels[label]=nil end
         end
     end
-    local moneyLabel=child(child(board,'CashPerSecond'),'CashPerSecond')
-    local rarityLabel=child(child(board,'Rarity'),'RarityLabel')
+    local moneyLabel=cashLabel(board)
+    local raritySection=child(board,'Rarity')
+    local rarityLabel=child(raritySection,'RarityLabel')or child(board,'RarityLabel')or(textObject(raritySection)and raritySection)
     local main=bodyOf(root)
     local prompt=child(child(main,'PickupPoint'),'AnimalPickup')
     if not prompt then prompt=root:FindFirstChild('AnimalPickup',true)end
@@ -281,7 +315,7 @@ local function read(root)
     display=clean(display)
     local key=one(names(display)) or one(names(root.Name))
     local rarityAttr=root:GetAttribute('Rarity')
-    local rarityStr=type(rarityAttr)=='string' and rarityAttr or (rarityLabel and rarityLabel.Text)
+    local rarityStr=type(rarityAttr)=='string'and normalize(rarityAttr)~=''and rarityAttr or (rarityLabel and rarityLabel.Text)
     local rarity=canonRarity(rarityStr)
     local moneyStr=moneyLabel and (moneyLabel:IsA('TextLabel') or moneyLabel:IsA('TextButton')) and moneyLabel.Text
     local income=parseMoney(moneyStr,nil,true)
@@ -307,6 +341,7 @@ local function read(root)
     if prompt then sources[#sources+1]='INTERACAO '..clean(prompt.ActionText)..' '..clean(prompt.ObjectText)end
     return {key=key,name=display,rarity=rarity,rarityText=rarityStr or '?',income=income,moneyText=moneyStr,
         egg=egg,base=base,cf=cf,size=size,sources=sources,rateLabel=moneyLabel,rarityLabel=rarityLabel,prompt=prompt,
+        validPet=not base and not egg and visible and cf~=nil and rootOf(root)==root,
         confirmed=matched and not egg and visible and cf~=nil and rootOf(root)==root}
 end
 
@@ -326,7 +361,9 @@ local function add(obj,reason,baseline)
 end
 local function discover(obj,baseline)
     if not obj.Parent or obj:IsDescendantOf(gui) or obj:IsDescendantOf(effects) then return end
-    if obj:IsA("ProximityPrompt") then add(obj,nil,baseline)
+    local world=workspace:FindFirstChild('WorldAnimals')
+    if obj.Parent==world and(obj:IsA('Model')or obj:IsA('BasePart'))then add(obj,nil,baseline)
+    elseif obj:IsA("ProximityPrompt") then add(obj,nil,baseline)
     elseif obj:IsA("TextLabel") or obj:IsA("TextButton") then
         if obj:FindFirstAncestorWhichIsA("BillboardGui") then add(obj,nil,baseline) end
     elseif obj:IsA("Model") and (next(names(obj.Name)) or obj:GetAttribute("Rarity")~=nil) then add(obj,nil,baseline) end
@@ -349,6 +386,7 @@ local function notice(data)
     if #notices==3 then dismissNotice(table.remove(notices,1))end
     local ok,native=pcall(function()return hub.library:Notify({Title='$'..rateText(data.income),Description=data.rarityText,Time=1})end)
     if ok then notices[#notices+1]={native=native,start=now}noticeCount=noticeCount+1 end
+    return ok
 end
 local function tickNotices()
     for i=#notices,1,-1 do
@@ -431,14 +469,12 @@ local function inspect(root,force,silent)
             .." por_segundo="..rateText(data.income).." confirmado="..tostring(data.confirmed))
         for _,line in ipairs(data.sources)do log(line)end
     end
-    if record.baseline and not record.firstRead and data.confirmed then record.notified=true end
     record.firstRead=true
     local qualifies=data.confirmed and not inBase(root)
     if qualifies then
         if farmJournal and farmJournal.detect then farmJournal.detect(root,data)end
-        if not record.notified then
-            if not silent and notificationsEnabled then notice(data)end
-            record.notified=true
+        if record.alertEpoch~=filterEpoch and not silent and notificationsEnabled then
+            if notice(data)then record.alertEpoch=filterEpoch record.notified=true end
         end
         if enabled then makeBox(root,data)else clear(root)end
     else clear(root)end
@@ -451,7 +487,7 @@ local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado',
     order='Fila',roundKind='Star'}
-local EGG_BIND='PetsAutoEggV32_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV34_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -1105,7 +1141,10 @@ Run:BindToRenderStep(EGG_BIND,Enum.RenderPriority.Character.Value+1,function(dt)
         if not ok then petTransit.fail('Erro de transporte: '..clean(err))end
     elseif petRun and petRun.active then
         local ok=safe(petRun.move,dt)
-        if not ok then petRun.setEnabled(false)petRun.state='Erro de movimento'end
+        if not ok then
+            if autoIndex and autoIndex.enabled then autoIndex.setEnabled(false)end
+            petRun.setEnabled(false)petRun.state='Erro de movimento'
+        end
     elseif farmArea.move and petRun.enabled and not eggRun.active then
         local ok=safe(farmArea.move,dt)
         if not ok then petRun.setEnabled(false)petRun.state='Erro de movimento'end
@@ -1484,7 +1523,7 @@ do
     end
     local function choose()
         local _,body=avatarBody()
-        if eggRun.active and body and eggRun.findTitanic(body)then
+        if not(autoIndex and autoIndex.enabled)and eggRun.active and body and eggRun.findTitanic(body)then
             petRun.state='Titanic primeiro'return
         end
         local folder=workspace:FindFirstChild('WorldAnimals')
@@ -1493,7 +1532,9 @@ do
         for _,root in ipairs(folder:GetChildren())do
             if (root:IsA('Model')or root:IsA('BasePart'))and(not petRun.skips[root]or petRun.skips[root]<=now)then
                 local ok,info=safe(read,root)
-                if ok and info.confirmed and galaxyFence.allowed(info.cf.Position)and (not farmArea.useBounds or farmArea.zoneOf(root,info.cf)==farmArea.name)and not petPickup.attached(root,avatarBody())and(not data or info.income>data.income)then best,data=root,info end
+                local matched=ok and(autoIndex and autoIndex.enabled and autoIndex.matches(root,info)or(not(autoIndex and autoIndex.enabled)and info.confirmed))
+                if matched and galaxyFence.allowed(info.cf.Position)and (not farmArea.useBounds or farmArea.zoneOf(root,info.cf)==farmArea.name)
+                    and not petPickup.attached(root,avatarBody())and(not data or(info.income or 0)>(data.income or 0))then best,data=root,info end
             end
         end
         if not best then petRun.state='Aguardando pet ≥ '..rateText(minimum)return end
@@ -1502,6 +1543,7 @@ do
         petRun.target=best petRun.active=true petRun.arrived=false petRun.attempts=0
         petRun.info={root=best,cf=data.cf,size=data.size,done=false}
         petRun.income=data.income petRun.name=data.name
+        if autoIndex and autoIndex.enabled then autoIndex.claim(best,data)data.confirmed=true end
         if farmJournal then farmJournal.detect(best,data)end
         farmProgress()
         petPickup.start(data)
@@ -1614,6 +1656,7 @@ end
             if result=='confirmed'then
                 local name,income=petRun.name,petRun.income
                 local cargo=petPickup.cargo
+                if autoIndex and autoIndex.enabled then autoIndex.collected(cargo)end
                 stop('Pet coletado · '..message)
                 petRun.carrying=true petRun.collectedName=name
                 if petTransit then petTransit.begin(cargo,name,income)end
@@ -1638,8 +1681,13 @@ end
         end
         local ok,data=safe(read,petRun.target)
         if not ok then petRun.state='Aguardando dados do pet'return end
-        if not(petTransit and petTransit.recovering)and((data.income and data.income<minimum)
-            or(data.rarity and not acceptsRarity(data.rarity)))then resumeAfterLoss('Pet deixou de atender ao filtro')return end
+        if not(petTransit and petTransit.recovering)then
+            if autoIndex and autoIndex.enabled then
+                if not autoIndex.matches(petRun.target,data)then resumeAfterLoss('Pet fora da lista do Index')autoIndex.abandon()return end
+            elseif(data.income and data.income<minimum)or(data.rarity and not acceptsRarity(data.rarity))then
+                resumeAfterLoss('Pet deixou de atender ao filtro')return
+            end
+        end
         if not data.cf or not data.size then
             releaseRoute()petRun.missingAt=petRun.missingAt or now
             petRun.state='Aguardando corpo do pet'
@@ -2067,6 +2115,7 @@ do
         nextSteer=0 steer=nil evadeSide=nil restoreEggFacing()
     end
     function petTransit.fail(reason)
+        if autoIndex and autoIndex.enabled then autoIndex.setEnabled(false)end
         petTransit.cancel(reason)petRun.abort(reason)
         petRun.enabled=false
         if petRun.button then petRun.button.Text='Ir ao Pet OFF'end
@@ -2103,6 +2152,7 @@ do
     end
     local function deliver(root)
         if farmJournal and petTransit.cargo then farmJournal.mark(petTransit.cargo.model,'Entregue')end
+        if autoIndex and autoIndex.enabled and petTransit.cargo then autoIndex.delivered(petTransit.cargo.model)end
         local hum=avatarBody()if hum then brakeEgg(hum,root)end
         petTransit.delivered=petTransit.delivered+1 petTransit.releaseAt=nil
         petRun.carrying=false petRun.collectedName=nil petPickup.cargo=nil
@@ -2111,6 +2161,7 @@ do
         lastRoot=root.Position motionAt=now
     end
     local function returnWithoutCargo(root,reason)
+        if autoIndex and autoIndex.enabled and petTransit.cargo then autoIndex.lost(petTransit.cargo.model)end
         petRun.abort(reason)petRun.carrying=false petRun.collectedName=nil petPickup.cargo=nil
         petTransit.releaseAt=nil petTransit.atSafe=nil
         phase('RETURN',reason..' · voltando ao bioma')
@@ -2158,6 +2209,7 @@ do
         if petTransit.phase=='RECOVER'then
             if owned(hum)then
                 local cargo=petTransit.cargo
+                if farmJournal then farmJournal.collect(cargo.model)end
                 petRun.abort('Posse restabelecida')petRun.carrying=true petRun.collectedName=petTransit.name
                 petPickup.cargo=cargo petTransit.begin(cargo,petTransit.name,petTransit.income)
                 return
@@ -2569,7 +2621,7 @@ do
         local world=workspace:FindFirstChild('WorldAnimals')
         if not farmJournal.enabled or not world or not root:IsDescendantOf(world)or not data.confirmed then return end
         local entry=metadata(root,data)
-        if not entry.detected then entry.detected=true append(entry,'Detectado')end
+        if entry.detectedEpoch~=filterEpoch then entry.detectedEpoch=filterEpoch entry.detected=true append(entry,'Detectado')end
     end
     function farmJournal.collect(root)
         if not farmJournal.enabled then return end
@@ -2658,6 +2710,170 @@ do
     function farmJournal.close()farmJournal.save()end
 end
 
+-- Auto Index: uma coleta por nome selecionado, com transporte e recuperação normais.
+autoIndex={enabled=false,area='Galaxy',selected={},catalog={},complete=false,ready=false}
+do
+    autoIndex.catalog["Forest"]={"Ronaldo","Desigual","Corpse","Snug","SnowBall","Boleira","Lessa","Rzze","Diretor Theo"}
+    autoIndex.catalog["Desert"]={"lao","Inext","Splendore","TRYHARD","N4H","qaizen","hxz","LoveBoy"}
+    autoIndex.catalog["Snowy"]={"Guest","drey","Litch","Why","Rindouto","LU1STX","Katar","Skzyx"}
+    autoIndex.catalog["Candy"]={"SODAN","DLUX","TINUNE","nickxz","REVOLTZ","mosquito","NEBLINA","LELOUCH"}
+    autoIndex.catalog["Lake"]={"LUAN","fardel","Felipe","maxxine","SPINORE","Gunter","KATAN","NINJABR"}
+    autoIndex.catalog["Under Water"]={"GX","Artu21","kato","Lewis","ENIGMA","chs","andre","GENULAS"}
+    autoIndex.catalog["Volcano"]={"Strake","Heki","FABIANO","PALADIM","Gunter07","Bubu","Nonadax","Realestk"}
+    autoIndex.catalog["Blossom"]={"Gracie","NT","ERISON","Fabiano","Decadron","ART","Zika","HISOKA"}
+    autoIndex.catalog["Galaxy"]={"DANN","PANIC","Zyron","CasadorDeCopias","dchavei","BebeMilGrau","GENERAL","Belzebu","abdo","Akz"}
+    local function key(name)
+        local k=normalize(name):gsub(' ','')
+        if k=='beuzebu'or k=='beelzebu'then return 'belzebu'end
+        return k
+    end
+    local function changed()
+        if farmPrefs then farmPrefs.touch()end
+        if alive and hub.refreshIndex then hub.refreshIndex()end
+        if alive and hub.controls.EggTypes then hub.refreshArea()end
+    end
+    function autoIndex.list(area)
+        area=area or autoIndex.area
+        if not autoIndex.selected[area]then autoIndex.selected[area]={}end
+        return autoIndex.selected[area]
+    end
+    function autoIndex.pending()
+        local count=0 for _ in pairs(autoIndex.list())do count=count+1 end return count
+    end
+    function autoIndex.eggs()
+        local queue={}
+        for _,egg in ipairs(farmArea.profile.eggs)do queue[#queue+1]=farmArea.kind(egg)end
+        return queue
+    end
+    function autoIndex.matches(root,data)
+        local world=workspace:FindFirstChild('WorldAnimals')
+        if not root or not world or not root:IsDescendantOf(world)or not data.validPet
+            or farmArea.zoneOf(root,data.cf)~=autoIndex.area then return end
+        local a,b=key(root.Name),key(data.name)
+        for _,name in ipairs(autoIndex.catalog[autoIndex.area]or {})do
+            if autoIndex.list()[name]and(key(name)==a or key(name)==b)then return name end
+        end
+    end
+    function autoIndex.claim(root,data)
+        local name=autoIndex.matches(root,data)
+        if name then autoIndex.mission={root=root,name=name,area=autoIndex.area,picked=false}end
+    end
+    function autoIndex.abandon()
+        local m=autoIndex.mission
+        if m and not m.picked then autoIndex.mission=nil end
+    end
+    function autoIndex.collected(cargo)
+        local m=autoIndex.mission
+        if not m or not cargo or cargo.model~=m.root or m.picked then return end
+        m.picked=true autoIndex.list(m.area)[m.name]=nil changed()
+    end
+    function autoIndex.delivered(root)
+        local m=autoIndex.mission
+        if m and m.root==root then autoIndex.mission=nil changed()end
+    end
+    function autoIndex.lost(root)
+        local m=autoIndex.mission
+        if m and m.root==root then
+            if m.picked then autoIndex.list(m.area)[m.name]=true end
+            autoIndex.mission=nil changed()
+        end
+    end
+    function autoIndex.selectArea(name)
+        if not autoIndex.catalog[name]then return end
+        autoIndex.area=name autoIndex.complete=false
+        local m=autoIndex.mission
+        if m and not m.picked then petRun.abort('Mudando ilha do Index')autoIndex.mission=nil end
+        if not m or not m.picked then autoIndex.ready=false end
+        changed()
+    end
+    function autoIndex.selection(value)
+        if type(value)~='table'then return end
+        local picked={}
+        for _,name in ipairs(autoIndex.catalog[autoIndex.area]or {})do if value[name]==true then picked[name]=true end end
+        autoIndex.selected[autoIndex.area]=picked autoIndex.complete=false
+        local m=autoIndex.mission
+        if m and not m.picked and m.area==autoIndex.area and not picked[m.name]then
+            petRun.abort('Pet removido do Index')autoIndex.mission=nil
+        end
+        changed()
+    end
+    function autoIndex.setEnabled(value)
+        value=value==true
+        if value==autoIndex.enabled then return end
+        if value then
+            farmWatch.setEnabled(false)
+            autoIndex.previousDelivery=petTransit.enabled
+            autoIndex.enabled=true autoIndex.ready=false autoIndex.complete=false
+            if petRun.carrying and not petTransit.active and petPickup.cargo then
+                petTransit.enabled=true petTransit.begin(petPickup.cargo,petRun.collectedName,petRun.income)
+            elseif not petRun.carrying and not petTransit.active then petRun.setEnabled(false)setEggActive(false)end
+        else
+            local m=autoIndex.mission
+            if m then autoIndex.lost(m.root)end
+            autoIndex.enabled=false autoIndex.ready=false autoIndex.complete=false
+            petRun.setEnabled(false)setEggActive(false)
+            if type(autoIndex.previousDelivery)=='boolean'then petTransit.enabled=autoIndex.previousDelivery end
+        end
+        changed()
+    end
+    function autoIndex.saved()
+        local selected={}
+        for area,names in pairs(autoIndex.catalog)do
+            local set=autoIndex.list(area)local row={}
+            local m=autoIndex.mission
+            for _,name in ipairs(names)do
+                if set[name]or(m and m.picked and m.area==area and m.name==name)then row[#row+1]=name end
+            end
+            selected[area]=row
+        end
+        return selected
+    end
+    function autoIndex.restore(area,selected)
+        autoIndex.area=autoIndex.catalog[area]and area or farmArea.name
+        if type(selected)~='table'then return end
+        for name,known in pairs(autoIndex.catalog)do
+            local saved=selected[name]
+            if type(saved)=='table'then
+                local set={}
+                for i=1,math.min(#saved,30)do
+                    local item=saved[i]
+                    for _,pet in ipairs(known)do if item==pet then set[pet]=true break end end
+                end
+                autoIndex.selected[name]=set
+            end
+        end
+    end
+    function autoIndex.tick()
+        if not autoIndex.enabled then return end
+        local hum,root=avatarBody()if not hum then return end
+        local m=autoIndex.mission
+        if m and m.picked then
+            if petTransit.active or petRun.carrying then return end
+            autoIndex.lost(m.root)
+        elseif m and not petRun.active then autoIndex.mission=nil end
+        if petRun.carrying or(petTransit.active and petTransit.phase~='RETURN')then return end
+        if autoIndex.pending()==0 then
+            if not autoIndex.complete then
+                petRun.setEnabled(false)setEggActive(false)
+                autoIndex.complete=true autoIndex.ready=false
+                if type(autoIndex.previousDelivery)=='boolean'then petTransit.enabled=autoIndex.previousDelivery end
+            end
+            return
+        end
+        autoIndex.complete=false
+        if not autoIndex.ready then
+            if petTransit.active then petTransit.cancel('Preparando Auto Index')end
+            petRun.setEnabled(false)setEggActive(false)
+            farmArea.apply(autoIndex.area,false)
+            autoIndex.ready=true
+        elseif farmArea.name~=autoIndex.area then
+            farmArea.apply(autoIndex.area,petTransit.active)
+        end
+        petTransit.enabled=true petRun.enabled=true
+        if not petTransit.active and not petRun.active and not eggRun.active then setEggActive(true)end
+    end
+end
+
 -- Preferências de seleção. Não restaura automações ativas.
 farmPrefs={}
 do
@@ -2683,6 +2899,7 @@ do
         if raritySet then for rarity in pairs(raritySet)do rarities[#rarities+1]=rarity end table.sort(rarities)end
         local settings={version=1,area=farmArea.pending or farmArea.name,orders=orders,
             number=moneyNumber,unit=moneyUnit,rarities=rarities,
+            indexArea=autoIndex.area,indexPets=autoIndex.saved(),
             quitNames=serverGuard.names,quitExcept=serverGuard.exceptions,quitMode=serverGuard.mode}
         local ok,blob=pcall(function()return service:JSONEncode(settings)end)
         if not ok or type(blob)~='string'or #blob>30000 then return end
@@ -2702,6 +2919,7 @@ do
         if type(v.area)=='string'and farmArea.catalog[v.area]then
             farmArea.name=v.area farmArea.profile=farmArea.catalog[v.area]farmArea.index=farmArea.profile.index
         end
+        autoIndex.restore(v.indexArea,v.indexPets)
         if type(v.orders)=='table'then
             for name,profile in pairs(farmArea.catalog)do
                 local saved=v.orders[name]
@@ -3231,9 +3449,11 @@ end
 -- Interface Obsidian: callbacks oficiais, sem OnChanged em tabelas de elementos.
 eggStatus={Text='Desligado'}petRun.status={Text='Desligado'}auto2x.status={Text='Desligado'}
 function eggRun.toggle()
+    local wanted=not eggRun.active
+    if autoIndex.enabled then autoIndex.setEnabled(false)end
     if farmWatch.enabled and(eggRun.active or petRun.active or petTransit.active)then farmWatch.setEnabled(false)end
     if petRun.active or petTransit.active then petRun.setEnabled(false)end
-    setEggActive(not eggRun.active)
+    setEggActive(wanted)
 end
 
 -- O botão flutuante mantém tamanho, aparência, posição e gestos da V19.
@@ -3378,6 +3598,24 @@ end
 function hub.compact(root)
     for _,obj in ipairs(root:GetDescendants())do hub.compactText(obj)end
 end
+function hub.scanWorld()
+    local world=workspace:FindFirstChild('WorldAnimals')
+    if not world then return end
+    for _,root in ipairs(world:GetChildren())do
+        if(root:IsA('Model')or root:IsA('BasePart'))and not records[root]then add(root,nil,false)end
+    end
+end
+function hub.refreshFilters(edited)
+    if edited then filterEpoch=filterEpoch+1 end
+    hub.scanWorld()
+    for _,root in ipairs(roots)do
+        if records[root]and root:IsDescendantOf(workspace)then
+            dirty[root]=nil
+            local ok=safe(inspect,root,false,false)
+            if not ok then dirty[root]=true end
+        end
+    end
+end
 function hub.refreshArea()
     if not hub.controls.Area then return end
     local before=hub.muting hub.muting=true
@@ -3412,11 +3650,22 @@ function hub.refreshLogs()
         hub.labels['Log'..i]:SetText(text)
     end
 end
+function hub.refreshIndex()
+    if not hub.controls.IndexArea then return end
+    local before=hub.muting hub.muting=true
+    if hub.controls.IndexArea.Value~=autoIndex.area then hub.controls.IndexArea:SetValue(autoIndex.area)end
+    hub.controls.IndexPets:SetValues(autoIndex.catalog[autoIndex.area]or {})
+    local selected={}
+    for name in pairs(autoIndex.list())do selected[name]=true end
+    hub.controls.IndexPets:SetValue(selected)
+    hub.muting=before
+end
 function hub.sync()
     if not hub.loaded or hub.library.Unloaded then return end
     local values={AutoEgg=eggRun.active,AutoPet=petRun.enabled,Entrega=petTransit.enabled,ESP=enabled,
         Avisos=notificationsEnabled,FloatEgg=eggFloat.enabled,Speed2X=auto2x.enabled,SairAoEntrar=serverGuard.enabled,
-        AntiAFK=antiAfk.enabled,AutoCheck=farmWatch.enabled,ConsoleClear=consoleCare.enabled,LogFarm=farmJournal.enabled}
+        AntiAFK=antiAfk.enabled,AutoCheck=farmWatch.enabled,ConsoleClear=consoleCare.enabled,LogFarm=farmJournal.enabled,
+        AutoIndex=autoIndex.enabled}
     hub.muting=true
     local ok,err=pcall(function()
         for id,value in pairs(values)do local control=hub.controls[id]if control and control.Value~=value then control:SetValue(value)end end
@@ -3435,12 +3684,13 @@ function hub.build()
     hub.library=library library.ShowToggleFrameInKeybinds=true
     library:OnUnload(function()hub.unloading=true close()end)
     local v=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(800,600)
-    local window=library:CreateWindow({Title='Pet Farm',Footer=VERSION,Center=true,AutoShow=true,Resizable=true,
+    local window=library:CreateWindow({Title='Pet Farm',Footer='made by NT',Center=true,AutoShow=true,Resizable=true,
         Size=UDim2.fromOffset(math.max(280,math.min(560,v.X-24)),math.max(180,math.min(410,v.Y-48))),
         ShowMobileButtons=true,MobileButtonsSide='Right',ShowCustomCursor=false,NotifySide='TopRight',Font=Enum.Font.Gotham,
         DisableSearch=true,MinContainerWidth=160,MinSidebarWidth=90,EnableCompacting=true})
     hub.window=window
     local farm=window:AddTab('Farm')local pets=window:AddTab('Pets')
+    local indexTab=window:AddTab('Auto Index')
     local logs=window:AddTab('Logs')
     local speed=window:AddTab('Speed')local server=window:AddTab('Servidor')
     local farmBox=farm:AddLeftGroupbox('Automação')local filters=pets:AddLeftGroupbox('Filtros')
@@ -3449,29 +3699,42 @@ function hub.build()
     local treadmill=speed:AddLeftGroupbox('Esteira')local guard=server:AddLeftGroupbox('Saída automática')
     local lists=server:AddRightGroupbox('Pessoas')local session=server:AddRightGroupbox('Sessão')
     local history=logs:AddLeftGroupbox('Histórico')local historyActions=logs:AddRightGroupbox('Controle')
+    local indexBox=indexTab:AddLeftGroupbox('Coleção')
     local function callback(fn)return function(value)if alive and not hub.building and not hub.muting then fn(value)if farmPrefs then farmPrefs.touch()end hub.sync()end end end
+    local function normal(fn)return function(value)
+        if autoIndex.enabled then autoIndex.setEnabled(false)end
+        fn(value)
+    end end
     local function toggle(box,id,text,default,fn)
         hub.controls[id]=box:AddToggle(id,{Text=text,Default=default,Callback=callback(fn)})
     end
-    local function refreshFilters()for _,root in ipairs(roots)do inspect(root,false,true)end end
+    local function refreshFilters(edited)hub.refreshFilters(edited==true)end
     hub.controls.Area=farmBox:AddDropdown('Area',{Text='Bioma',Values=farmArea.names,Default=farmArea.name,Multi=false,
-        Callback=callback(farmArea.select)})
+        Callback=callback(normal(farmArea.select))})
     toggle(farmBox,'AutoEgg','Auto Egg',false,function(value)
+        if autoIndex.enabled then autoIndex.setEnabled(false)end
         if not value and farmWatch.enabled then farmWatch.setEnabled(false)end
         if value~=eggRun.active then if petRun.active or petTransit.active then petRun.setEnabled(false)end setEggActive(value)end
     end)
     toggle(farmBox,'AutoPet','Auto Pet',false,function(value)
+        if autoIndex.enabled then autoIndex.setEnabled(false)end
         if not value and farmWatch.enabled then farmWatch.setEnabled(false)end
         petRun.setEnabled(value)
     end)
     toggle(farmBox,'Entrega','Entregar',petTransit.enabled,function(value)
+        if autoIndex.enabled then autoIndex.setEnabled(false)end
         if not value and farmWatch.enabled then farmWatch.setEnabled(false)end
         petTransit.setEnabled(value)
     end)
-    toggle(farmBox,'AutoCheck','Auto Check',false,farmWatch.setEnabled)
+    toggle(farmBox,'AutoCheck','Auto Check',false,normal(farmWatch.setEnabled))
     toggle(farmBox,'FloatEgg','Botão Egg 1',false,function(value)eggFloat.setEnabled(value)end)
     hub.controls.EggTypes=eggs:AddDropdown('EggTypes',{Text='Ovos',Values={},Default={},Multi=true,AllowNull=true,
-        Callback=callback(farmArea.selection)})
+        Callback=callback(normal(farmArea.selection))})
+    hub.controls.IndexArea=indexBox:AddDropdown('IndexArea',{Text='Ilha',Values=farmArea.names,Default=autoIndex.area,Multi=false,
+        Callback=callback(autoIndex.selectArea)})
+    hub.controls.IndexPets=indexBox:AddDropdown('IndexPets',{Text='Pets',Values=autoIndex.catalog[autoIndex.area],Default={},Multi=true,AllowNull=true,
+        Callback=callback(autoIndex.selection)})
+    toggle(indexBox,'AutoIndex','Auto Index',false,autoIndex.setEnabled)
     local function moneyView()
         local before=hub.muting hub.muting=true
         hub.controls.Minimum:SetValue(moneyNumber)
@@ -3487,13 +3750,13 @@ function hub.build()
             local unit=tostring(value):upper():gsub('%s+',''):gsub('/S$',''):match('([A-Z]+)$')
             if unit and UNITS[unit]then moneyUnit=unit=='Q'and 'Qa'or(unit=='QA'and 'Qa'or(unit=='QI'and 'Qi'or unit))end
             minimum=parsed moneyNumber=string.format('%.12g',minimum/UNITS[moneyUnit=='Unid.'and ''or moneyUnit:upper()])
-            moneyView()refreshFilters()
+            moneyView()refreshFilters(true)
         end)})
     hub.controls.MoneyUnit=filters:AddDropdown('MoneyUnit',{Text='Unidade',Values={'Unid.','K','M','B','T','Qa','Qi'},Default=moneyUnit,Multi=false,
         Callback=callback(function(value)
             local unit=value=='Unid.'and ''or tostring(value):upper()
             local n=parseMoney(moneyNumber,unit,false)
-            if n then moneyUnit=value minimum=n refreshFilters()else moneyView()end
+            if n then moneyUnit=value minimum=n refreshFilters(true)else moneyView()end
         end)})
     local rarityNames={'Todas','Common','Uncommon','Rare','Epic','Legendary','Mythic','Divine','Cosmic','Secret','Celestial','Inferno'}
     local rarityDefault={}
@@ -3512,10 +3775,13 @@ function hub.build()
             local view={}
             if not raritySet then view.Todas=true else for _,name in ipairs(rarityNames)do if raritySet[canonRarity(name)]then view[name]=true end end end
             local before=hub.muting hub.muting=true hub.controls.Rarity:SetValue(view)hub.muting=before
-            refreshFilters()
+            refreshFilters(true)
         end)})
     toggle(visuals,'ESP','ESP',true,function(value)enabled=value refreshFilters()end)
-    toggle(visuals,'Avisos','Avisos',true,function(value)notificationsEnabled=value if not value then clearNotices()end end)
+    toggle(visuals,'Avisos','Avisos',true,function(value)
+        notificationsEnabled=value
+        if value then refreshFilters(false)else clearNotices()end
+    end)
     toggle(treadmill,'Speed2X','Speed 2X',false,function(value)auto2x.setEnabled(value)end)
     toggle(guard,'SairAoEntrar','Sair ao entrar',false,function(value)serverGuard.setEnabled(value)end)
     toggle(session,'AntiAFK','Anti-AFK',true,antiAfk.setEnabled)
@@ -3545,7 +3811,7 @@ function hub.build()
     local holder=hub.controls.AutoEgg.Holder
     if holder then hub.root=holder:FindFirstAncestorWhichIsA('ScreenGui')end
     if hub.root then hub.compact(hub.root)connect(hub.root.DescendantAdded,hub.compactText)end
-    hub.building=false hub.loaded=true hub.refreshArea()hub.sync()
+    hub.building=false hub.loaded=true hub.refreshArea()hub.refreshIndex()hub.scanWorld()hub.sync()
 end
 
 
@@ -3581,6 +3847,7 @@ close=function()
     if not alive then return end
     alive=false
     serverGuard.enabled=false
+    if autoIndex.enabled then autoIndex.setEnabled(false)end
     farmWatch.close()
     farmJournal.close()
     farmPrefs.save()
@@ -3621,9 +3888,14 @@ connect(Run.Heartbeat,function(dt)
     if not okTransit then petTransit.fail('Erro no transporte: '..clean(errTransit))end
     local okArea=safe(farmArea.tick)
     if not okArea then farmArea.pending=nil end
+    local okIndex=safe(autoIndex.tick)
+    if not okIndex then autoIndex.setEnabled(false)end
     tickNotices()
     local okPet=safe(petRun.tick)
-    if not okPet then petRun.setEnabled(false)petRun.state='Erro · tente novamente'end
+    if not okPet then
+        if autoIndex.enabled then autoIndex.setEnabled(false)end
+        petRun.setEnabled(false)petRun.state='Erro · tente novamente'
+    end
     petRun.status.Text=petRun.state
     local okPrep=safe(minePrep.tick)
     if not okPrep then setEggActive(false)minePrep.state='Erro na preparação · tente novamente'end
@@ -3647,10 +3919,11 @@ connect(Run.Heartbeat,function(dt)
     if recording and now>=expires then recording=false end
     if elapsed<0.1 then return end
     elapsed=0
+    if now>=(hub.nextWorldScan or 0)then hub.nextWorldScan=now+.5 hub.scanWorld()end
     local processed=0
     for root in pairs(dirty)do
         dirty[root]=nil
-        if records[root] and root:IsDescendantOf(workspace)then inspect(root)processed=processed+1 end
+        if records[root] and root:IsDescendantOf(workspace)then safe(inspect,root)processed=processed+1 end
         if processed>=20 then break end
     end
     for _=1,#roots do
@@ -3662,7 +3935,7 @@ connect(Run.Heartbeat,function(dt)
         else
             cursor=cursor+1
             if dirty[root] or now-records[root].last>=1 then
-                dirty[root]=nil inspect(root) processed=processed+1
+                dirty[root]=nil safe(inspect,root) processed=processed+1
                 if processed>=6 then break end
             end
         end
