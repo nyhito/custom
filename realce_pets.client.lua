@@ -1,9 +1,9 @@
--- V34 | PETS POR VALOR | BUILD V34-20261217-A
--- Pets por Valor v34 | Releitura dos filtros, avisos e logs; modelos e etiquetas carregados em etapas.
+-- V35 | PETS POR VALOR | BUILD V35-20261217-A
+-- Pets por Valor v35 | Primeira interação rápida no alvo escolhido, com duração nativa e retentativas normais.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V34"
-local BUILD = "V34-20261217-A"
+local VERSION = "V35"
+local BUILD = "V35-20261217-A"
 local request = ...
 local Players = game:GetService("Players")
 local Run = game:GetService("RunService")
@@ -11,8 +11,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV34"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18','PetsPorValorV19','PetsPorValorV20','PetsPorValorV21','PetsPorValorV22','PetsPorValorV23','PetsPorValorV24','PetsPorValorV25','PetsPorValorV26','PetsPorValorV27','PetsPorValorV28','PetsPorValorV29','PetsPorValorV30','PetsPorValorV31','PetsPorValorV32','PetsPorValorV33',ID})do
+local ID = "PetsPorValorV35"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18','PetsPorValorV19','PetsPorValorV20','PetsPorValorV21','PetsPorValorV22','PetsPorValorV23','PetsPorValorV24','PetsPorValorV25','PetsPorValorV26','PetsPorValorV27','PetsPorValorV28','PetsPorValorV29','PetsPorValorV30','PetsPorValorV31','PetsPorValorV32','PetsPorValorV33','PetsPorValorV34',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -52,7 +52,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV34_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV35_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -456,7 +456,9 @@ local function inspect(root,force,silent)
     if changed then
         for _,c in ipairs(record.signals)do c:Disconnect()end
         record.signals,record.refs,record.bound={},refs,true
-        local function touch()if alive and records[root]==record then dirty[root]=true end end
+        local function touch()
+            if alive and records[root]==record then dirty[root]=true if hub.petWake then hub.petWake(root)end end
+        end
         local function watch(signal)record.signals[#record.signals+1]=signal:Connect(touch)end
         watch(root.AttributeChanged)watch(root:GetPropertyChangedSignal('Name'))watch(root.AncestryChanged)
         for i=1,2 do if refs[i]then watch(refs[i]:GetPropertyChangedSignal('Text'))end end
@@ -487,7 +489,7 @@ local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
 local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado',
     order='Fila',roundKind='Star'}
-local EGG_BIND='PetsAutoEggV34_'..tostring(me.UserId)
+local EGG_BIND='PetsAutoEggV35_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -1271,7 +1273,7 @@ do
 end
 
 -- Interação normal: alcance/visada, HoldDuration original e confirmação local de posse.
-petPickup={state='Aguardando',attempts=0,triggered=0,retryInterval=5,missingTimeout=40,
+petPickup={state='Aguardando',attempts=0,triggered=0,retryInterval=5,missingTimeout=40,fastFirst=false,
     shown=setmetatable({},{__mode='k'}),joints=setmetatable({},{__mode='k'})}
 do
     local function tools()
@@ -1395,6 +1397,16 @@ do
         petPickup.pending=s refresh(s,data)
         petPickup.receipt=nil petPickup.cargo=nil petPickup.state='Preparando interação'petPickup.targetName=data.name
     end
+    function petPickup.fastReady(hum,root)
+        local s=petPickup.pending
+        if not s or s.moving then return false end
+        local first=petPickup.fastFirst and s.attempts==0
+        local finishing=s.firstFast and s.attempts==1 and(s.held or s.triggered)
+        if not(first or finishing)or hum.PlatformStand or hum.Sit or root.Anchored or hum.FloorMaterial==Enum.Material.Air then return false end
+        if not validPrompt(s.prompt,s.target)or not s.prompt.Enabled or petPickup.shown[s.prompt]==false then return false end
+        local point,range=petPickup.location(s.prompt)
+        return point~=nil and(root.Position-point).Magnitude<=range and visible(s,root,point)
+    end
     function petPickup.owned(cargo,hum)
         if not cargo then return false end
         local character=me.Character local bag=me:FindFirstChildOfClass('Backpack')
@@ -1427,7 +1439,7 @@ do
         s.reviewAt=s.reviewAt or now+math.max(petPickup.retryInterval,s.duration+.25)
         if not s.held and now+1e-6>=s.reviewAt then
             local ok,data=safe(read,s.target)refresh(s,ok and data or nil)
-            s.triggered=nil s.reviewAt=now+math.max(petPickup.retryInterval,s.duration+.25)
+            s.triggered=nil s.firstFast=nil s.reviewAt=now+math.max(petPickup.retryInterval,s.duration+.25)
             petPickup.state='Reidentificando o mesmo pet'return 'retry'
         end
         local position=anchor(s.prompt)
@@ -1448,6 +1460,7 @@ do
         if not s.prompt.Enabled then petPickup.state='Aguardando Ride habilitado'return 'waiting'end
         if petPickup.shown[s.prompt]==false then petPickup.state='Aguardando interação visível do alvo'return 'waiting'end
         s.attempts=s.attempts+1 petPickup.attempts=petPickup.attempts+1
+        if s.attempts==1 and petPickup.fastFirst then s.firstFast=true end
         s.next=now+math.max(petPickup.retryInterval,s.duration+.25)s.reviewAt=s.next
         s.held=true s.ends=now+s.duration+.08
         local ok,err=pcall(function()s.prompt:InputHoldBegin()end)
@@ -1541,6 +1554,7 @@ do
         petRun.eggWasActive=eggRun.active
         if eggRun.active then setEggActive(false,true)end
         petRun.target=best petRun.active=true petRun.arrived=false petRun.attempts=0
+        if petPickup.fastFirst then petRun.checkAt=now end
         petRun.info={root=best,cf=data.cf,size=data.size,done=false}
         petRun.income=data.income petRun.name=data.name
         if autoIndex and autoIndex.enabled then autoIndex.claim(best,data)data.confirmed=true end
@@ -1648,7 +1662,11 @@ end
         if not petRun.active then
             if not galaxyFence.allowed(root.Position)then petRun.state='Vá ao bioma ou ligue Auto Egg'return end
             if now>=petRun.nextSearch then petRun.nextSearch=now+.15 choose()end
-            return
+            if not petPickup.fastFirst or not petRun.active then return end
+        end
+        if not petRun.arrived and not petRun.reposition and petPickup.fastReady(hum,root)then
+            petRun.arrived=true releaseRoute()brakeEgg(hum,root)
+            if petRun.info then faceEgg(hum,root,petRun.info.cf.Position)end
         end
         if petPickup.pending then
             local result,message=petPickup.poll(hum,root,petRun.arrived and not petRun.reposition
@@ -1749,8 +1767,9 @@ end
             if petRun.reposition then return end
         end
         local near,_,gap,vertical=eggGeometry(info,root.Position)
+        local nativeReady=not petRun.reposition and petPickup.fastReady(hum,root)
         local arrived=(near and hum.FloorMaterial~=Enum.Material.Air)
-            or(petRun.arrived and vertical and gap>=EGG_MIN_GAP and gap<=EGG_STANDOFF+2)
+            or(petRun.arrived and vertical and gap>=EGG_MIN_GAP and gap<=EGG_STANDOFF+2)or nativeReady
         local point,range=petPickup.location(petRun.prompt)
         if point then
             local inRange=(root.Position-point).Magnitude<=range
@@ -1760,10 +1779,12 @@ end
             elseif petRun.promptApproach and hum.FloorMaterial~=Enum.Material.Air then arrived=true end
         end
         if arrived then
-            if not petRun.arrived then trace('CHEGOU '..path(petRun.target))end
+            local firstArrival=not petRun.arrived
+            if firstArrival then trace('CHEGOU '..path(petRun.target))end
             petRun.arrived=true releaseRoute()
             brakeEgg(hum,root)faceEgg(hum,root,info.cf.Position)
             petRun.state=petPickup.pending and petPickup.state or 'Chegou ao pet · aguardando Ride'
+            if firstArrival and nativeReady then petRun.tick()end
             return
         end
         petRun.arrived=false
@@ -3598,11 +3619,17 @@ end
 function hub.compact(root)
     for _,obj in ipairs(root:GetDescendants())do hub.compactText(obj)end
 end
+function hub.petWake(root)
+    if not alive or not petPickup.fastFirst or not petRun.enabled or petRun.active or petRun.carrying
+        or(petTransit.active and not petTransit.recovering)then return end
+    local world=workspace:FindFirstChild('WorldAnimals')
+    if world and(not root or root==world or root:IsDescendantOf(world))then petRun.nextSearch=now end
+end
 function hub.scanWorld()
     local world=workspace:FindFirstChild('WorldAnimals')
     if not world then return end
     for _,root in ipairs(world:GetChildren())do
-        if(root:IsA('Model')or root:IsA('BasePart'))and not records[root]then add(root,nil,false)end
+        if(root:IsA('Model')or root:IsA('BasePart'))and not records[root]then add(root,nil,false)hub.petWake(root)end
     end
 end
 function hub.refreshFilters(edited)
@@ -3615,6 +3642,7 @@ function hub.refreshFilters(edited)
             if not ok then dirty[root]=true end
         end
     end
+    if edited then hub.petWake()end
 end
 function hub.refreshArea()
     if not hub.controls.Area then return end
@@ -3665,7 +3693,7 @@ function hub.sync()
     local values={AutoEgg=eggRun.active,AutoPet=petRun.enabled,Entrega=petTransit.enabled,ESP=enabled,
         Avisos=notificationsEnabled,FloatEgg=eggFloat.enabled,Speed2X=auto2x.enabled,SairAoEntrar=serverGuard.enabled,
         AntiAFK=antiAfk.enabled,AutoCheck=farmWatch.enabled,ConsoleClear=consoleCare.enabled,LogFarm=farmJournal.enabled,
-        AutoIndex=autoIndex.enabled}
+        AutoIndex=autoIndex.enabled,FastInteract=petPickup.fastFirst}
     hub.muting=true
     local ok,err=pcall(function()
         for id,value in pairs(values)do local control=hub.controls[id]if control and control.Value~=value then control:SetValue(value)end end
@@ -3721,6 +3749,7 @@ function hub.build()
         if not value and farmWatch.enabled then farmWatch.setEnabled(false)end
         petRun.setEnabled(value)
     end)
+    toggle(farmBox,'FastInteract','Interagir rápido',false,function(value)petPickup.fastFirst=value if value then hub.petWake()end end)
     toggle(farmBox,'Entrega','Entregar',petTransit.enabled,function(value)
         if autoIndex.enabled then autoIndex.setEnabled(false)end
         if not value and farmWatch.enabled then farmWatch.setEnabled(false)end
@@ -3838,6 +3867,7 @@ connect(Prompts.PromptTriggered,function(prompt,player)
 end)
 for _,scope in ipairs({workspace,playerGui})do connect(scope.DescendantAdded,function(obj)
     discover(obj,false)
+    if scope==workspace then hub.petWake(obj)end
     if eggRun.active then
         local folder=eggFolder()
         if folder and obj:IsDescendantOf(folder)then eggRun.priorityAt=0 eggRun.titanicScanAt=0 eggRun.urgent=true end
