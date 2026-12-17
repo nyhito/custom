@@ -1,9 +1,9 @@
--- V24 | PETS POR VALOR | BUILD V24-20261216-A
--- Pets por Valor v24 | Deslizamento natural e retomada automática da picareta.
+-- V25 | PETS POR VALOR | BUILD V25-20261217-A
+-- Pets por Valor v25 | Ciclo Star/Sun e recuperação da coleta após AKZ.
 -- Lê ProximityPrompt, BillboardGui, atributos e Values. Não lê scripts ou remotes.
 -- Reexecute para reiniciar. Passe ("off") para remover tudo.
-local VERSION = "V24"
-local BUILD = "V24-20261216-A"
+local VERSION = "V25"
+local BUILD = "V25-20261217-A"
 local request = ...
 local Players = game:GetService("Players")
 local Run = game:GetService("RunService")
@@ -11,8 +11,8 @@ local Prompts = game:GetService("ProximityPromptService")
 local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local playerGui = me:WaitForChild("PlayerGui")
-local ID = "PetsPorValorV24"
-for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18','PetsPorValorV19','PetsPorValorV20','PetsPorValorV21','PetsPorValorV22','PetsPorValorV23',ID})do
+local ID = "PetsPorValorV25"
+for _,id in ipairs({'PetsInfernaisV2','PetsPorValorV3','PetsPorValorV4','PetsPorValorV5','PetsPorValorV6','PetsPorValorV7','PetsPorValorV8','PetsPorValorV9','PetsPorValorV10','PetsPorValorV11','PetsPorValorV12','PetsPorValorV13','PetsPorValorV14','PetsPorValorV15','PetsPorValorV16','PetsPorValorV17','PetsPorValorV18','PetsPorValorV19','PetsPorValorV20','PetsPorValorV21','PetsPorValorV22','PetsPorValorV23','PetsPorValorV24',ID})do
     local old=playerGui:FindFirstChild(id)
     if old then
         local unload=old:FindFirstChild('Unload')
@@ -47,7 +47,7 @@ end
 local gui = ui("ScreenGui",{Name=ID,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=50},playerGui)
 pcall(function() gui.ScreenInsets=Enum.ScreenInsets.None end)
 local unload = ui("BindableEvent",{Name="Unload"},gui)
-local effects=ui('Folder',{Name='PetsValorV24_Efeitos'},workspace)
+local effects=ui('Folder',{Name='PetsValorV25_Efeitos'},workspace)
 local function connect(signal,fn) links[#links+1]=signal:Connect(fn) end
 local function safe(fn,...)
     local ok,a,b = pcall(fn,...)
@@ -401,8 +401,9 @@ local Paths=game:GetService('PathfindingService')
 local eggButton,eggStatus,petRun,minePrep,galaxyFence,petPickup,eggFloat,routeDiag,petTransit
 local EGG_STANDOFF=2.5
 local EGG_MIN_GAP=1.0
-local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado'}
-local EGG_BIND='PetsAutoEggV24_'..tostring(me.UserId)
+local eggRun={active=false,token=0,nextSearch=0,skips=setmetatable({},{__mode='k'}),trace={},state='Desligado',
+    order=playerGui:GetAttribute('CMGalaxyEggOrder')=='Mais perto'and 'Mais perto'or 'Star → Sun',roundKind='Star'}
+local EGG_BIND='PetsAutoEggV25_'..tostring(me.UserId)
 local HEALTH={currenthealth=5,currenthp=5,healthremaining=5,health=4,hp=4,hitpoints=4,durability=3,egghealth=4}
 local FLAGS={broken=true,isbroken=true,breaking=true,isbreaking=true,destroyed=true,isdestroyed=true,
     hatching=true,ishatching=true,opening=true,isopening=true,hatched=true,exploding=true,isexploding=true,exploded=true}
@@ -424,24 +425,29 @@ local function galaxyEgg(root)
     local source=root:GetAttribute('ContentSource')
     return type(source)=='string'and source:lower():find('.galaxy eggs.',1,true)~=nil
 end
-local function allowedFarmEgg(root)
-    local allowed=false
+local function farmEggKind(root)
     local function identify(value,sourcePath)
-        if type(value)~='string'then return 0 end
+        if type(value)~='string'then return end
         if sourcePath then value=value:match('([^%.]+)$')or value end
         local key=normalize(value:gsub('^%s*%d+%s*:%s*','')):gsub(' ','')
-        if key:find('blackhole',1,true)then return -1 end
-        return(key=='sunegg'or key=='starryegg'or key=='staregg')and 1 or 0
+        if key:find('blackhole',1,true)then return false end
+        if key=='sunegg'then return 'Sun'end
+        if key=='starryegg'or key=='staregg'then return 'Star'end
     end
     local kind=identify(root.Name)
-    if kind<0 then return false end
-    allowed=kind>0
+    if kind==false then return end
     for _,attribute in ipairs({'EggType','DisplayName','SourceAssetName','ContentSource'})do
-        kind=identify(root:GetAttribute(attribute),attribute=='ContentSource')
-        if kind<0 then return false end
-        allowed=allowed or kind>0
+        local detected=identify(root:GetAttribute(attribute),attribute=='ContentSource')
+        if detected==false then return end
+        kind=kind or detected
     end
-    return allowed
+    return kind
+end
+local function allowedFarmEgg(root)return farmEggKind(root)~=nil end
+function eggRun.setOrder(value)
+    eggRun.order=value=='Mais perto'and 'Mais perto'or 'Star → Sun'
+    eggRun.round=nil eggRun.roundKind='Star'eggRun.nextSearch=now
+    playerGui:SetAttribute('CMGalaxyEggOrder',eggRun.order)
 end
 local function eggInfo(root)
     local folder=eggFolder()
@@ -698,6 +704,9 @@ local function watchEggTarget(root)
 end
 
 local function setEggActive(value)
+    if not value and eggRun.round and eggRun.target and farmEggKind(eggRun.target)==eggRun.roundKind then
+        eggRun.round[eggRun.target]=true
+    end
     eggRun.active=value
     if minePrep then minePrep.reset(value)end
     local hum,root=avatarBody()
@@ -733,11 +742,13 @@ local function selectEgg(root)
         if (obj:IsA('Model')or obj:IsA('BasePart'))and isEgg(obj)and galaxyEgg(obj)and allowedFarmEgg(obj)
             and (not eggRun.skips[obj]or eggRun.skips[obj]<=now)then
             local cf=compact(obj)
-            if cf and galaxyFence.ready and galaxyFence.allowed(cf.Position)then candidates[#candidates+1]={root=obj,d=(cf.Position-root.Position).Magnitude}end
+            if cf and galaxyFence.ready and galaxyFence.allowed(cf.Position)then
+                candidates[#candidates+1]={root=obj,d=(cf.Position-root.Position).Magnitude,kind=farmEggKind(obj)}
+            end
         end
     end
     table.sort(candidates,function(a,b)return a.d<b.d end)
-    for _,candidate in ipairs(candidates)do
+    local function take(candidate)
         local info=eggInfo(candidate.root)
         if not info.done then
             eggRun.target,eggRun.info=candidate.root,info
@@ -747,8 +758,31 @@ local function selectEgg(root)
             eggLog('EGG_ALVO '..candidate.root.Name..' vida='..tostring(info.health)..' fonte='..tostring(info.source))
             for _,signal in ipairs(info.signals)do eggLog('EGG_SINAL '..signal)end
             if not info.health then eggLog('EGG_SEM_VIDA aguardando estado de quebra ou remocao local')end
-            return
+            return true
         end
+    end
+    if eggRun.order=='Mais perto'then
+        for _,candidate in ipairs(candidates)do if take(candidate)then return end end
+    else
+        -- Cada rodada captura os ovos disponíveis. Respawns aguardam a próxima rodada,
+        -- evitando que Star novos impeçam para sempre a passagem pelos Sun.
+        for _=1,3 do
+            if not eggRun.round then
+                eggRun.round={}
+                for _,candidate in ipairs(candidates)do
+                    if candidate.kind==eggRun.roundKind then eggRun.round[candidate.root]=true end
+                end
+                eggLog('EGG_RODADA '..eggRun.roundKind)
+            end
+            for _,candidate in ipairs(candidates)do
+                if candidate.kind==eggRun.roundKind and eggRun.round[candidate.root]then
+                    eggRun.round[candidate.root]=nil
+                    if take(candidate)then return end
+                end
+            end
+            eggRun.round=nil eggRun.roundKind=eggRun.roundKind=='Star'and 'Sun'or 'Star'
+        end
+        eggRun.round=nil eggRun.roundKind='Star'
     end
     eggRun.state='Sem Sun/Star disponível na Galaxy'
 end
@@ -1080,6 +1114,10 @@ do
         local part=p:FindFirstAncestorWhichIsA('BasePart')
         return part and part.Position
     end
+    function petPickup.location(prompt)
+        if not prompt or not prompt:IsA('ProximityPrompt')or not prompt.Parent then return end
+        return anchor(prompt),math.max(0,prompt.MaxActivationDistance-.25)
+    end
     local function visible(s,root,position)
         if not s.prompt.RequiresLineOfSight then return true end
         local camera=workspace.CurrentCamera
@@ -1143,6 +1181,19 @@ do
             release(s)petPickup.receipt=owned petPickup.state='Coleta confirmada no cliente'
             petPickup.cargo={model=s.target,item=item,character=me.Character}
             petPickup.pending=nil return 'confirmed',owned
+        end
+        if hum.PlatformStand or hum.Sit or hum.FloorMaterial==Enum.Material.Air then
+            release(s)petPickup.state='Aguardando controle para interagir'return 'waiting'
+        end
+        if not s.prompt:IsDescendantOf(s.target)then
+            release(s)
+            local ok,data=safe(read,s.target)
+            local prompt=ok and data.prompt
+            if prompt and prompt:IsA('ProximityPrompt')and prompt:IsDescendantOf(s.target)then
+                s.prompt=prompt s.duration=math.max(0,prompt.HoldDuration)
+                s.triggered=nil s.attempts=0 s.next=now+.15 s.expires=now+math.max(10,s.duration*3+8)
+                petRun.prompt=prompt
+            end
         end
         if now>s.expires then release(s)petPickup.state='Coleta sem confirmação'return 'failed',petPickup.state end
         if s.held and now+1e-6>=s.ends then release(s)s.next=now+1.5 end
@@ -1212,6 +1263,7 @@ do
         if skip and petRun.target then petRun.skips[petRun.target]=now+15 end
         releaseRoute()
         petRun.active=false petRun.target=nil petRun.info=nil petRun.arrived=false petRun.attempts=0
+        petRun.prompt=nil petRun.promptApproach=nil petRun.retryAt=nil
         if wasActive then
             local hum,root=avatarBody()
             if hum and root then brakeEgg(hum,root)end
@@ -1326,20 +1378,37 @@ end
                 if petTransit then petTransit.begin(cargo,name,income)end
                 trace('COLETA_CONFIRMADA '..tostring(name)..' '..message)return
             elseif result=='failed'then
+                if petTransit and petTransit.recovering then
+                    petPickup.reset(message)releaseRoute()
+                    petRun.arrived=false petRun.retryAt=now+1
+                    petRun.state='Retentando coleta após AKZ'
+                    trace('RECUPERAR_REPETIR '..message)
+                    return
+                end
                 stop(message,true)petRun.enabled=false
-                if petTransit and petTransit.recovering then petTransit.fail(message)end
                 if petRun.button then petRun.button.Text='Ir ao Pet OFF'end
                 return
-            elseif result=='approach'then petRun.arrived=false
+            elseif result=='approach'then petRun.arrived=false petRun.promptApproach=true
             elseif not worldPet(petRun.target)then petRun.state=petPickup.state return end
         end
         if not(petTransit and petTransit.recovering)and not galaxyFence.allowed(root.Position)then releaseRoute()petRun.state='Voltando para Galaxy'return end
+        if now<(petRun.retryAt or 0)then petRun.state='Retentando coleta após AKZ'return end
         if now<(petRun.checkAt or 0)then return end
         petRun.checkAt=now+.10
-        if not worldPet(petRun.target)then stop('Pet saiu do mapa')return end
+        if not worldPet(petRun.target)then
+            if petTransit and petTransit.recovering then
+                releaseRoute()petPickup.reset('Aguardando pet reaparecer')
+                petRun.arrived=false petRun.state='Aguardando pet reaparecer'return
+            end
+            stop('Pet saiu do mapa')return
+        end
         local ok,data=safe(read,petRun.target)
         if not ok or(not data.confirmed and not(petTransit and petTransit.recovering))then stop('Pet deixou de atender ao filtro')return end
+        if not data.cf or not data.size then
+            releaseRoute()petRun.state='Aguardando corpo do pet'return
+        end
         petRun.info={root=petRun.target,cf=data.cf,size=data.size,done=false}
+        petRun.prompt=data.prompt
         petRun.income=data.income
         if hum.Sit or hum.PlatformStand or root.Anchored or hum.WalkSpeed<=0 then
             releaseRoute()restoreEggFacing()petRun.state='Movimento indisponível'return
@@ -1381,6 +1450,14 @@ end
         local near,_,gap,vertical=eggGeometry(info,root.Position)
         local arrived=(near and hum.FloorMaterial~=Enum.Material.Air)
             or(petRun.arrived and vertical and gap>=EGG_MIN_GAP and gap<=EGG_STANDOFF+2)
+        local point,range=petPickup.location(petRun.prompt)
+        if point then
+            local inRange=(root.Position-point).Magnitude<=range
+            if not inRange then
+                arrived=false
+                if near or petRun.arrived then petRun.promptApproach=true end
+            elseif petRun.promptApproach and hum.FloorMaterial~=Enum.Material.Air then arrived=true end
+        end
         if arrived then
             if not petRun.arrived then trace('CHEGOU '..path(petRun.target))end
             petRun.arrived=true releaseRoute()
@@ -1389,6 +1466,10 @@ end
             return
         end
         petRun.arrived=false
+        if petRun.promptApproach and point then
+            releaseRoute()driveEgg(hum,root,point,0,dt)
+            petRun.state='Aproximando da interação'return
+        end
     local r=petRun.route
     if not r or r.pending or r.failed or not r.points or hum~=r.hum or root~=r.root then
         brakeEgg(hum,root)return
@@ -1714,7 +1795,7 @@ do
         manualLost=0
         if not petTransit.enabled or not routeDiag.ready or not cargo then return end
         local returning=petTransit.active and petTransit.recovering
-        petTransit.cargo=cargo petTransit.name=name petTransit.income=income
+        petTransit.cargo=cargo petTransit.name=name petTransit.income=income petTransit.missingAt=nil
         petTransit.active=true petTransit.lostAt=nil petTransit.releaseAt=nil petTransit.atSafe=nil
         npcRef=nil npcPosition=nil npcAt=nil nextSteer=0 steer=nil
         local hum,root=body()
@@ -1744,6 +1825,12 @@ do
         trace('ENTREGA_LOCAL posse encerrou perto da Safe; pet='..tostring(petTransit.name))
         lastRoot=root.Position motionAt=now
     end
+    local function returnWithoutCargo(root,reason)
+        petRun.abort(reason)petRun.carrying=false petRun.collectedName=nil petPickup.cargo=nil
+        petTransit.releaseAt=nil petTransit.atSafe=nil
+        phase('RETURN',reason..' · voltando à Galaxy')
+        lastRoot=root.Position motionAt=now
+    end
     function petTransit.tick()
         if not petTransit.active then return end
         local hum,root=body()
@@ -1751,7 +1838,20 @@ do
         if not routeDiag.ready then petTransit.fail('Rota sem Saída/Safe')return end
         if petTransit.phase~='RETURN'then sampleNpc(root)end
         if petTransit.phase=='RECOVER'then
-            if not petRun.active and not petPickup.pending then petTransit.fail('Recuperação interrompida: '..petRun.state)end
+            if owned(hum)then
+                local cargo=petTransit.cargo
+                petRun.abort('Posse restabelecida')petRun.carrying=true petRun.collectedName=petTransit.name
+                petPickup.cargo=cargo petTransit.begin(cargo,petTransit.name,petTransit.income)
+                return
+            end
+            local world=workspace:FindFirstChild('WorldAnimals')local model=petTransit.cargo.model
+            if not world or not model:IsDescendantOf(world)then
+                petTransit.missingAt=petTransit.missingAt or now
+                if now-petTransit.missingAt>15 then returnWithoutCargo(root,'Pet indisponível no mapa')end
+                return
+            end
+            petTransit.missingAt=nil
+            if not petRun.active and not petPickup.pending then petRun.recover(model,petTransit.name,petTransit.income)end
             return
         end
         if petTransit.phase~='RETURN'then
@@ -1775,7 +1875,9 @@ do
         end
         if petTransit.phase=='DROPPED'then
             local world=workspace:FindFirstChild('WorldAnimals')local model=petTransit.cargo.model
-            if now-petTransit.lostAt>12 then petTransit.fail('Pet perdido sem recuperação local')return end
+            if now-petTransit.lostAt>30 and(not world or not model:IsDescendantOf(world))then
+                returnWithoutCargo(root,'Pet indisponível no mapa')return
+            end
             if now-petTransit.lostAt<.85 or hum.PlatformStand or hum.Sit or hum.FloorMaterial==Enum.Material.Air then return end
             if not world or not model:IsDescendantOf(world)then return end
             phase('RECOVER','Voltando ao mesmo pet derrubado')
@@ -2211,6 +2313,7 @@ local function report()
     for _,line in ipairs(nearSnapshot)do result[#result+1]=line end
     result[#result+1]='-- AUTO EGG | GALAXY ZoneIndex=9 --'
     result[#result+1]='Tipos=SunEgg/StarryEgg/StarEgg; BlackHoleEgg=ignorado'
+    result[#result+1]='Ordem='..eggRun.order..' rodada='..eggRun.roundKind
     result[#result+1]='Ativo='..tostring(eggRun.active)..' freando='..tostring(eggRun.parked~=nil)..' estado='..eggRun.state
     result[#result+1]='Aproximacao_adaptativa='..string.format('%.1f',eggRun.reach and eggRun.reach.inset or 0)..' studs; so apos tentativas sem queda de HP. Retomada e troca de alvo se travar.'
     for _,line in ipairs(eggRun.trace)do result[#result+1]=line end
@@ -2412,6 +2515,8 @@ function hub.build()
     toggle(farmBox,'AutoPet','Auto Pet',false,function(value)petRun.setEnabled(value)end)
     toggle(farmBox,'Entrega','Entregar',petTransit.enabled,function(value)petTransit.setEnabled(value)end)
     toggle(farmBox,'FloatEgg','Botão Egg 1',false,function(value)eggFloat.setEnabled(value)end)
+    hub.controls.EggOrder=farmBox:AddDropdown('EggOrder',{Text='Ordem',Values={'Star → Sun','Mais perto'},
+        Default=eggRun.order,Multi=false,Callback=callback(eggRun.setOrder)})
     hub.controls.Minimum=filters:AddInput('Minimum',{Text='Mínimo T/s',Default='10',Numeric=false,Finished=true,
         ClearTextOnFocus=false,Callback=callback(function(value)
             local parsed=parseMoney(value,'T',false)
