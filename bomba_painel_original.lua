@@ -1,4 +1,4 @@
--- CM Bomba | BUILD=BOMBA-20261218-D | Sem menu; mapa original.
+-- CM Bomba | BUILD=BOMBA-20261218-E | Sem menu; mapa original.
 -- Executar: 1) bomba + FPS; 2) só bomba; 3) desliga tudo; depois repete.
 -- Os números de FPS/ms/% são apenas visuais, simulados.
 local request = ...
@@ -15,12 +15,12 @@ if request == "status" then
     if type(old) == "table" and type(old.report) == "function" then return old.report() end
     return {active = false}
 end
-if request == nil and type(old) == "table" and old.active and old.cycleVersion == 3 then
+if request == nil and type(old) == "table" and old.active and old.cycleVersion == 4 then
     if old.hudEnabled then old.hideFPS() else old.stop() end
     return old
 end
 local failures, firstError = 0, nil
-local state = {active = true, hudEnabled = true, cycleVersion = 3}
+local state = {active = true, hudEnabled = true, cycleVersion = 4}
 local connections = {}
 local function listen(list, signal, fn)
     list[#list + 1] = signal:Connect(fn)
@@ -215,8 +215,8 @@ local function remaining(p)
     end
 end
 
-local pink = Color3.fromRGB(255, 127, 150)
-local pale = Color3.fromRGB(255, 55, 75)
+local white = Color3.fromRGB(255, 255, 255)
+local red = Color3.fromRGB(255, 0, 0)
 
 -- Guarda um valor por propriedade. Atualizações do jogo são respeitadas ao restaurar.
 local function change(r, key, value)
@@ -313,7 +313,7 @@ local function inspectPart(part)
     if not root then return end
     local p = pulses[root]
     if not p then
-        p = {root = root, count = 0, color = pink, phase = 0, step = 0.28, sample = 0}
+        p = {root = root, count = 0, color = white, phase = 0, step = 0.28, sample = 0}
         pulses[root] = p
     end
     p.count = p.count + 1
@@ -417,7 +417,7 @@ local function tickBombs(dt)
             p.step = ok and seconds and math.clamp(seconds * 0.093, 0.18, 0.38) or 0.28
         end
         p.phase = (p.phase + dt / p.step) % 2
-        p.color = p.phase < 1 and pink or pale
+        p.color = p.phase < 1 and white or red
     end
     for _, b in pairs(bombs) do
         if not pcall(paint, b) then releaseBomb(b.obj) failed("cor") end
@@ -431,7 +431,7 @@ function state.report()
     local n = 0
     for _ in pairs(bombs) do n = n + 1 end
     return {active = state.active, stage = state.active and (state.hudEnabled and 1 or 2) or 0,
-        hud = hud ~= nil, bombParts = n, build = "BOMBA-20261218-D", highlight = false,
+        hud = hud ~= nil, bombParts = n, build = "BOMBA-20261218-E", highlight = false,
         simulated = true, failures = failures, firstError = firstError}
 end
 function state.stop()
