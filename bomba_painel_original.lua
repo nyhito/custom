@@ -1,4 +1,4 @@
--- CM Bomba | BUILD=BOMBA-20261218-C | Sem menu; mapa original.
+-- CM Bomba | BUILD=BOMBA-20261218-D | Sem menu; mapa original.
 -- Executar: 1) bomba + FPS; 2) só bomba; 3) desliga tudo; depois repete.
 -- Os números de FPS/ms/% são apenas visuais, simulados.
 local request = ...
@@ -15,12 +15,12 @@ if request == "status" then
     if type(old) == "table" and type(old.report) == "function" then return old.report() end
     return {active = false}
 end
-if request == nil and type(old) == "table" and old.active and old.cycleVersion == 2 then
+if request == nil and type(old) == "table" and old.active and old.cycleVersion == 3 then
     if old.hudEnabled then old.hideFPS() else old.stop() end
     return old
 end
 local failures, firstError = 0, nil
-local state = {active = true, hudEnabled = true, cycleVersion = 2}
+local state = {active = true, hudEnabled = true, cycleVersion = 3}
 local connections = {}
 local function listen(list, signal, fn)
     list[#list + 1] = signal:Connect(fn)
@@ -28,8 +28,8 @@ end
 local function disconnect(list)
     for _, c in ipairs(list) do c:Disconnect() end
 end
-local function failed(key)
-    firstError = firstError or key
+local function failed(key, detail)
+    firstError = firstError or (detail and (key .. ": " .. tostring(detail)) or key)
     failures = failures + 1
 end
 
@@ -217,37 +217,88 @@ end
 
 local pink = Color3.fromRGB(255, 127, 150)
 local pale = Color3.fromRGB(255, 55, 75)
+
+-- Guarda um valor por propriedade. Atualizações do jogo são respeitadas ao restaurar.
+local function change(r, key, value)
+    local ok, err = pcall(function()
+        local before = r.obj[key]
+        if before == value then return end
+        local row = r.props[key]
+        local restore = before
+        if row and before == row.applied then restore = row.before end
+        r.obj[key] = value
+        local applied = r.obj[key]
+        if applied ~= value then
+            r.obj[key] = before
+            error("propriedade recusada: " .. key)
+        end
+        if not row then
+            row = {key = key}
+            r.props[key] = row
+            r.order[#r.order + 1] = row
+        end
+        row.before, row.applied = restore, applied
+    end)
+    if not ok then failed(key, err) end
+    return ok
+end
+local function undo(r)
+    for i = #r.order, 1, -1 do
+        local row = r.order[i]
+        pcall(function()
+            if r.obj[row.key] == row.applied then r.obj[row.key] = row.before end
+        end)
+    end
+end
 local function releaseBomb(part)
     local b = bombs[part]
     if not b then return end
     bombs[part] = nil
     disconnect(b.links)
-    if b.cover then b.cover:Destroy() b.cover = nil end
     pcall(function()
         if b.last ~= nil and part.Color == b.last then part.Color = b.before end
     end)
+    for _, detail in pairs(b.details) do undo(detail) end
+    undo(b)
     b.pulse.count = b.pulse.count - 1
     if b.pulse.count == 0 then pulses[b.root] = nil end
 end
--- A camada cobre a textura visualmente, sem apagar IDs ou materiais originais.
-local function tint(b)
-    if b.cover and b.cover.Parent == b.obj then return end
-    if b.cover then b.cover:Destroy() end
-    local layer = Instance.new("Highlight")
-    b.cover = layer
-    layer.Name = "CM_Bomba_Tint"
-    layer.Adornee = b.obj
-    layer.DepthMode = Enum.HighlightDepthMode.Occluded
-    layer.FillTransparency = 0
-    layer.OutlineTransparency = 1
-    layer.FillColor = b.pulse.color
-    layer.Enabled = true
-    layer.Parent = b.obj
+local function smoothDetail(b, obj)
+    if obj.Parent ~= b.obj then return end
+    if not (obj:IsA("Texture") or obj:IsA("Decal") or obj:IsA("SpecialMesh")
+        or obj:IsA("FileMesh") or obj:IsA("SurfaceAppearance")) then return end
+    local r = b.details[obj]
+    if not r then
+        r = {obj = obj, props = {}, order = {}}
+        b.details[obj] = r
+    end
+    if obj:IsA("Texture") or obj:IsA("Decal") then
+        change(r, "Transparency", 1)
+    elseif obj:IsA("SpecialMesh") or obj:IsA("FileMesh") then
+        change(r, "TextureId", "")
+        change(r, "VertexColor", Vector3.new(1, 1, 1))
+    else
+        -- PBR também é textura: retira temporariamente, sem destruir o objeto.
+        change(r, "Parent", nil)
+    end
+end
+local function smoothPart(b)
+    local part = b.obj
+    if part:IsA("MeshPart") then change(b, "TextureID", "") end
+    -- Preserva as propriedades físicas ao trocar apenas a aparência do material.
+    if part.Material ~= Enum.Material.SmoothPlastic then
+        local preserved = true
+        if part.CustomPhysicalProperties == nil then
+            preserved = change(b, "CustomPhysicalProperties", part.CurrentPhysicalProperties)
+        end
+        if preserved then change(b, "Material", Enum.Material.SmoothPlastic) end
+    end
+    change(b, "MaterialVariant", "")
+    change(b, "Reflectance", 0)
+    for _, obj in ipairs(part:GetChildren()) do smoothDetail(b, obj) end
 end
 local function paint(b)
     local part, color = b.obj, b.pulse.color
-    if not b.cover or b.cover.Parent ~= part then tint(b) end
-    if b.cover.FillColor ~= color then b.cover.FillColor = color end
     if b.last ~= nil and part.Color == b.last and b.applied == color then return end
     if b.last == nil or part.Color ~= b.last then b.before = part.Color end
     part.Color = color
@@ -266,7 +317,8 @@ local function inspectPart(part)
         pulses[root] = p
     end
     p.count = p.count + 1
-    local b = {obj = part, root = root, links = {}, pulse = p}
+    local b = {obj = part, root = root, links = {}, pulse = p,
+        props = {}, order = {}, details = {}}
     bombs[part] = b
     local function recheck()
         if state.active and bombs[part] == b then inspectPart(part) end
@@ -278,7 +330,10 @@ local function inspectPart(part)
         listen(b.links, root:GetPropertyChangedSignal("Name"), recheck)
         listen(b.links, root.AttributeChanged, recheck)
     end
-    -- A cor aparece mesmo com textura ou SurfaceAppearance; nada muda na física.
+    listen(b.links, part.ChildAdded, function(obj)
+        if state.active and bombs[part] == b then smoothDetail(b, obj) end
+    end)
+    smoothPart(b)
     if not pcall(paint, b) then releaseBomb(part) failed("cor") end
 end
 
@@ -349,6 +404,10 @@ local function tickBombs(dt)
     if heldTime >= 0.5 then
         heldTime = heldTime % 0.5
         if not pcall(checkHeld) then failed("item equipado") end
+        for _, b in pairs(bombs) do
+            local ok, err = pcall(smoothPart, b)
+            if not ok then failed("textura da bomba", err) end
+        end
     end
     for _, p in pairs(pulses) do
         p.sample = p.sample - dt
@@ -369,13 +428,10 @@ function state.hideFPS()
     removePanel()
 end
 function state.report()
-    local n, overlays = 0, 0
-    for _, b in pairs(bombs) do
-        n = n + 1
-        if b.cover and b.cover.Parent == b.obj then overlays = overlays + 1 end
-    end
+    local n = 0
+    for _ in pairs(bombs) do n = n + 1 end
     return {active = state.active, stage = state.active and (state.hudEnabled and 1 or 2) or 0,
-        hud = hud ~= nil, bombParts = n, overlays = overlays, build = "BOMBA-20261218-C",
+        hud = hud ~= nil, bombParts = n, build = "BOMBA-20261218-D", highlight = false,
         simulated = true, failures = failures, firstError = firstError}
 end
 function state.stop()
