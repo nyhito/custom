@@ -1,4 +1,4 @@
--- CM Bomba | Sem menu. Mapa e texturas preservados.
+-- CM Bomba | BUILD=BOMBA-20261218-C | Sem menu; mapa original.
 -- Executar: 1) bomba + FPS; 2) só bomba; 3) desliga tudo; depois repete.
 -- Os números de FPS/ms/% são apenas visuais, simulados.
 local request = ...
@@ -15,12 +15,12 @@ if request == "status" then
     if type(old) == "table" and type(old.report) == "function" then return old.report() end
     return {active = false}
 end
-if request == nil and type(old) == "table" and old.active and old.cycleVersion == 1 then
+if request == nil and type(old) == "table" and old.active and old.cycleVersion == 2 then
     if old.hudEnabled then old.hideFPS() else old.stop() end
     return old
 end
 local failures, firstError = 0, nil
-local state = {active = true, hudEnabled = true, cycleVersion = 1}
+local state = {active = true, hudEnabled = true, cycleVersion = 2}
 local connections = {}
 local function listen(list, signal, fn)
     list[#list + 1] = signal:Connect(fn)
@@ -216,20 +216,38 @@ local function remaining(p)
 end
 
 local pink = Color3.fromRGB(255, 127, 150)
-local pale = Color3.fromRGB(255, 249, 250)
+local pale = Color3.fromRGB(255, 55, 75)
 local function releaseBomb(part)
     local b = bombs[part]
     if not b then return end
     bombs[part] = nil
     disconnect(b.links)
+    if b.cover then b.cover:Destroy() b.cover = nil end
     pcall(function()
         if b.last ~= nil and part.Color == b.last then part.Color = b.before end
     end)
     b.pulse.count = b.pulse.count - 1
     if b.pulse.count == 0 then pulses[b.root] = nil end
 end
+-- A camada cobre a textura visualmente, sem apagar IDs ou materiais originais.
+local function tint(b)
+    if b.cover and b.cover.Parent == b.obj then return end
+    if b.cover then b.cover:Destroy() end
+    local layer = Instance.new("Highlight")
+    b.cover = layer
+    layer.Name = "CM_Bomba_Tint"
+    layer.Adornee = b.obj
+    layer.DepthMode = Enum.HighlightDepthMode.Occluded
+    layer.FillTransparency = 0
+    layer.OutlineTransparency = 1
+    layer.FillColor = b.pulse.color
+    layer.Enabled = true
+    layer.Parent = b.obj
+end
 local function paint(b)
     local part, color = b.obj, b.pulse.color
+    if not b.cover or b.cover.Parent ~= part then tint(b) end
+    if b.cover.FillColor ~= color then b.cover.FillColor = color end
     if b.last ~= nil and part.Color == b.last and b.applied == color then return end
     if b.last == nil or part.Color ~= b.last then b.before = part.Color end
     part.Color = color
@@ -260,7 +278,7 @@ local function inspectPart(part)
         listen(b.links, root:GetPropertyChangedSignal("Name"), recheck)
         listen(b.links, root.AttributeChanged, recheck)
     end
-    -- Só a cor: não altera TextureID, decalques, malhas, material ou física.
+    -- A cor aparece mesmo com textura ou SurfaceAppearance; nada muda na física.
     if not pcall(paint, b) then releaseBomb(part) failed("cor") end
 end
 
@@ -351,10 +369,14 @@ function state.hideFPS()
     removePanel()
 end
 function state.report()
-    local n = 0
-    for _ in pairs(bombs) do n = n + 1 end
+    local n, overlays = 0, 0
+    for _, b in pairs(bombs) do
+        n = n + 1
+        if b.cover and b.cover.Parent == b.obj then overlays = overlays + 1 end
+    end
     return {active = state.active, stage = state.active and (state.hudEnabled and 1 or 2) or 0,
-        hud = hud ~= nil, bombParts = n, simulated = true, failures = failures, firstError = firstError}
+        hud = hud ~= nil, bombParts = n, overlays = overlays, build = "BOMBA-20261218-C",
+        simulated = true, failures = failures, firstError = firstError}
 end
 function state.stop()
     if not state.active then return end
